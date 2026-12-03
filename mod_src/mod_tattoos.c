@@ -1,0 +1,506 @@
+#include "mod_tattoos.h"
+#include "game_api.h"
+#include "mem_patch.h"
+#include "mod_ipc.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+#include <windows.h>
+
+/* UserDataTattoos layout */
+#define TATTOO_ARRAY_OFFSET 0xd6c0u
+#define TATTOO_SLOT_COUNT   100
+#define TATTOO_SLOT_STRIDE  12u
+#define TATTOO_ARRAY_BYTES  (TATTOO_SLOT_COUNT * TATTOO_SLOT_STRIDE) /* 0x4b0 */
+
+#define TATTOO_ID_MASK      0x7ffu
+#define TATTOO_ZONE_SHIFT   11u
+#define TATTOO_ZONE_MASK    0x7u
+#define TATTOO_SLOT_BITS    0x3fffu
+#define TATTOO_MIN_ID       1
+#define TATTOO_MAX_ID       1163
+#define TATTOO_MAX_ZONE     6
+
+/* Verified native engine VAs (NBA2K17.exe, TimeDateStamp 0x58dece37) */
+#define VA_TATTOO_GET_POS    0x140797eb0ULL
+#define VA_TATTOO_GET_ROT    0x140797f60ULL
+#define VA_TATTOO_GET_SCALE  0x140797fd0ULL
+#define VA_TATTOO_CLEAR      0x140798020ULL
+#define VA_TATTOO_SET_POS    0x140798040ULL
+#define VA_TATTOO_SET_ROT    0x1407980d0ULL
+#define VA_TATTOO_SET_SCALE  0x140798160ULL
+#define VA_TATTOO_GET_IFF    0x140a6b7a0ULL
+#define VA_TATTOO_MARK_DIRTY 0x140797950ULL
+
+/* Verified offline tattoo menu gate patch (zero conflict with currency patches) */
+#define VA_TATTOO_MENU_GATE  0x140d273bcULL
+static const uint8_t kTattooMenuGateOrig[6]    = { 0x0f, 0x85, 0x17, 0x01, 0x00, 0x00 };
+static const uint8_t kTattooMenuGatePatched[6] = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+
+/* Optional minimal owned-tattoo spoof inside ONLINE_STORE_INV_ARR */
+#define VA_ONLINE_STORE_INV_ARR   0x143c03130ULL
+#define VA_ONLINE_STORE_INV_COUNT 0x144bb4a70ULL
+#define VA_TATTOO_HASH_TABLE      0x141c1ce80ULL
+#define ONLINE_INV_STRIDE         0xbb0u
+#define ONLINE_INV_NAME_OFF       0x300u
+#define ONLINE_INV_HASH_OFF       0xb2cu
+#define ONLINE_INV_OWNED_OFF      0xb4cu
+#define TATTOO_HASH_TABLE_LEN     0x48cu
+#define ONLINE_INV_NAME_MAX_CHARS 256u
+
+typedef void (*TattooGetPosFn)(const void *slot, float *x, float *y);
+typedef void (*TattooGetRotFn)(const void *slot, float *rot);
+typedef void (*TattooGetScaleFn)(const void *slot, float *sx, float *sy);
+typedef void (*TattooClearFn)(void *slot);
+typedef void (*TattooSetPosFn)(void *slot, float x, float y);
+typedef void (*TattooSetRotFn)(void *slot, float rot);
+typedef void (*TattooSetScaleFn)(void *slot, float sx, float sy);
+typedef const uint16_t *(*TattooGetIffFn)(int tattoo_id);
+typedef void (*TattooMarkDirtyFn)(void *user_data, int dirty);
+
+static bool g_spoofed_owned_tattoos = false;
+
+static void json_escape_str(const char *src, char *dst, size_t dst_sz) {
+    if (!dst || dst_sz == 0) {
+        return;
+    }
+    size_t o = 0;
+    for (size_t j = 0; src && src[j] != '\0'; j++) {
+        unsigned char ch = (unsigned char)src[j];
+        if (ch == '"' || ch == '\\') {
+            if (o + 2 >= dst_sz) break;
+            dst[o++] = '\\';
+            dst[o++] = (char)ch;
+        } else if (ch == '\b') {
+            if (o + 2 >= dst_sz) break;
+            dst[o++] = '\\';
+            dst[o++] = 'b';
+        } else if (ch == '\f') {
+            if (o + 2 >= dst_sz) break;
+            dst[o++] = '\\';
+            dst[o++] = 'f';
+        } else if (ch == '\n') {
+            if (o + 2 >= dst_sz) break;
+            dst[o++] = '\\';
+            dst[o++] = 'n';
+        } else if (ch == '\r') {
+            if (o + 2 >= dst_sz) break;
+            dst[o++] = '\\';
+            dst[o++] = 'r';
+        } else if (ch == '\t') {
+            if (o + 2 >= dst_sz) break;
+            dst[o++] = '\\';
+            dst[o++] = 't';
+        } else if (ch < 0x20) {
+            if (o + 6 >= dst_sz) break;
+            int en = snprintf(dst + o, dst_sz - o, "\\u%04x", (unsigned int)ch);
+            if (en < 0 || o + (size_t)en >= dst_sz) break;
+            o += (size_t)en;
+        } else {
+            if (o + 1 >= dst_sz) break;
+            dst[o++] = (char)ch;
+        }
+    }
+    dst[o] = '\0';
+}
+
+static bool get_tattoo_iff_utf8(int tattoo_id, char *out_utf8, size_t out_sz) {
+    if (!out_utf8 || out_sz == 0) {
+        return false;
+    }
+    out_utf8[0] = '\0';
+    if (tattoo_id < TATTOO_MIN_ID || tattoo_id > TATTOO_MAX_ID) {
+        return false;
+    }
+    TattooGetIffFn get_iff = (TattooGetIffFn)(void *)game_va(VA_TATTOO_GET_IFF);
+    const uint16_t *wpath = get_iff(tattoo_id);
+    if (!wpath || !game_api_is_readable(wpath, sizeof(uint16_t)) || wpath[0] == 0) {
+        return false;
+    }
+    size_t wlen = wcsnlen((const wchar_t *)wpath, 255);
+    if (wlen == 0) {
+        return false;
+    }
+    int conv = WideCharToMultiByte(CP_UTF8, 0, (const wchar_t *)wpath, (int)wlen,
+                                   out_utf8, (int)out_sz - 1, NULL, NULL);
+    if (conv <= 0 || (size_t)conv >= out_sz) {
+        out_utf8[0] = '\0';
+        return false;
+    }
+    out_utf8[conv] = '\0';
+    return true;
+}
+
+static void apply_owned_tattoo_spoof_if_empty(void) {
+    int32_t *inv_count = (int32_t *)game_va(VA_ONLINE_STORE_INV_COUNT);
+    uint8_t *inv_arr = (uint8_t *)game_va(VA_ONLINE_STORE_INV_ARR);
+    const uint32_t *hash_tbl = (const uint32_t *)game_va(VA_TATTOO_HASH_TABLE);
+
+    if (!game_api_is_readable(inv_count, sizeof(int32_t)) ||
+        !game_api_is_readable(hash_tbl, TATTOO_HASH_TABLE_LEN * sizeof(uint32_t)) ||
+        !game_api_is_readable(inv_arr, (size_t)TATTOO_MAX_ID * ONLINE_INV_STRIDE)) {
+        return;
+    }
+
+    if (*inv_count != 0) {
+        return;
+    }
+
+    TattooGetIffFn get_iff = (TattooGetIffFn)(void *)game_va(VA_TATTOO_GET_IFF);
+    for (int id = TATTOO_MIN_ID; id <= TATTOO_MAX_ID; id++) {
+        uint8_t *entry = inv_arr + (size_t)(id - 1) * ONLINE_INV_STRIDE;
+        memset(entry, 0, ONLINE_INV_STRIDE);
+
+        *(uint32_t *)(entry + ONLINE_INV_HASH_OFF) = hash_tbl[id];
+        *(uint32_t *)(entry + ONLINE_INV_OWNED_OFF) = 1u;
+
+        const uint16_t *wname = get_iff(id);
+        if (wname && game_api_is_readable(wname, sizeof(uint16_t)) && wname[0] != 0) {
+            uint16_t *dst_name = (uint16_t *)(entry + ONLINE_INV_NAME_OFF);
+            size_t wlen = wcsnlen((const wchar_t *)wname, ONLINE_INV_NAME_MAX_CHARS - 1);
+            memcpy(dst_name, wname, wlen * sizeof(uint16_t));
+            dst_name[wlen] = 0;
+        }
+    }
+
+    *inv_count = TATTOO_MAX_ID;
+    g_spoofed_owned_tattoos = true;
+    mod_ipc_log("[tattoos] Populated %d owned tattoo entries in inventory cache", TATTOO_MAX_ID);
+}
+
+static void revert_owned_tattoo_spoof_if_active(void) {
+    if (!g_spoofed_owned_tattoos) {
+        return;
+    }
+    int32_t *inv_count = (int32_t *)game_va(VA_ONLINE_STORE_INV_COUNT);
+    if (game_api_is_readable(inv_count, sizeof(int32_t))) {
+        *inv_count = 0;
+    }
+    g_spoofed_owned_tattoos = false;
+    mod_ipc_log("[tattoos] Reverted spoofed owned tattoo inventory count to 0");
+}
+
+void tattoo_apply_startup_patches(bool unlock_tattoos) {
+    (void)tattoo_set_unlock(unlock_tattoos);
+}
+
+bool tattoo_set_unlock(bool enable) {
+    if (enable) {
+        if (mem_patch_apply(game_va(VA_TATTOO_MENU_GATE),
+                            kTattooMenuGateOrig, kTattooMenuGatePatched,
+                            sizeof(kTattooMenuGateOrig), "TattooMenuGate") != 0) {
+            return false;
+        }
+        apply_owned_tattoo_spoof_if_empty();
+        return true;
+    } else {
+        if (mem_patch_revert(game_va(VA_TATTOO_MENU_GATE),
+                             kTattooMenuGateOrig, kTattooMenuGatePatched,
+                             sizeof(kTattooMenuGateOrig), "TattooMenuGate") != 0) {
+            return false;
+        }
+        revert_owned_tattoo_spoof_if_active();
+        return true;
+    }
+}
+
+static uint8_t *get_tattoo_array(void **out_user_data) {
+    void *ud = game_api_get_user_data();
+    if (!ud) {
+        return NULL;
+    }
+    uint8_t *base = (uint8_t *)ud + TATTOO_ARRAY_OFFSET;
+    if (!game_api_is_readable(base, TATTOO_ARRAY_BYTES)) {
+        return NULL;
+    }
+    if (out_user_data) {
+        *out_user_data = ud;
+    }
+    return base;
+}
+
+static int count_occupied_slots(const uint8_t *base) {
+    int count = 0;
+    for (int i = 0; i < TATTOO_SLOT_COUNT; i++) {
+        const uint8_t *slot = base + (size_t)i * TATTOO_SLOT_STRIDE;
+        uint32_t dw = *(const uint32_t *)(slot + 8);
+        if ((dw & TATTOO_ID_MASK) == 0u) {
+            break;
+        }
+        count++;
+    }
+    return count;
+}
+
+void tattoo_handle_slots(char *out_json, size_t out_sz) {
+    if (!out_json || out_sz == 0) {
+        return;
+    }
+
+    uint8_t *base = get_tattoo_array(NULL);
+    if (!base) {
+        snprintf(out_json, out_sz,
+                 "{\"ok\":false,\"error\":\"myplayer_not_loaded\"}\n");
+        return;
+    }
+
+    int count = count_occupied_slots(base);
+    const size_t end_reserve = 3; /* "]}\n" */
+    if (out_sz < 64) {
+        snprintf(out_json, out_sz,
+                 "{\"ok\":false,\"error\":\"buffer_too_small\"}\n");
+        return;
+    }
+
+    size_t pos = 0;
+    int n = snprintf(out_json + pos, out_sz - pos - end_reserve,
+                     "{\"ok\":true,\"count\":%d,\"max_slots\":%d,\"slots\":[",
+                     count, TATTOO_SLOT_COUNT);
+    if (n < 0 || (size_t)n >= out_sz - pos - end_reserve) {
+        snprintf(out_json, out_sz,
+                 "{\"ok\":false,\"error\":\"buffer_too_small\"}\n");
+        return;
+    }
+    pos += (size_t)n;
+
+    TattooGetPosFn get_pos = (TattooGetPosFn)(void *)game_va(VA_TATTOO_GET_POS);
+    TattooGetRotFn get_rot = (TattooGetRotFn)(void *)game_va(VA_TATTOO_GET_ROT);
+    TattooGetScaleFn get_scale = (TattooGetScaleFn)(void *)game_va(VA_TATTOO_GET_SCALE);
+
+    for (int i = 0; i < count; i++) {
+        if (out_sz - pos <= end_reserve + 1) {
+            break;
+        }
+        const uint8_t *slot = base + (size_t)i * TATTOO_SLOT_STRIDE;
+        uint32_t dw = *(const uint32_t *)(slot + 8);
+        int tattoo_id = (int)(dw & TATTOO_ID_MASK);
+        int zone = (int)((dw >> TATTOO_ZONE_SHIFT) & TATTOO_ZONE_MASK);
+
+        float x = 0.0f;
+        float y = 0.0f;
+        float sx = 0.0f;
+        float sy = 0.0f;
+        float rot = 0.0f;
+        get_pos(slot, &x, &y);
+        get_scale(slot, &sx, &sy);
+        get_rot(slot, &rot);
+
+        char iff_utf8[256] = {0};
+        char iff_esc[512] = {0};
+        if (get_tattoo_iff_utf8(tattoo_id, iff_utf8, sizeof(iff_utf8))) {
+            json_escape_str(iff_utf8, iff_esc, sizeof(iff_esc));
+        }
+
+        size_t avail = out_sz - pos - end_reserve;
+        n = snprintf(out_json + pos, avail,
+                     "%s{\"slot\":%d,\"zone\":%d,\"tattoo_id\":%d,"
+                     "\"x\":%.4f,\"y\":%.4f,\"scale_x\":%.4f,\"scale_y\":%.4f,"
+                     "\"rotation\":%.4f,\"iff\":\"%s\"}",
+                     i == 0 ? "" : ",", i, zone, tattoo_id,
+                     (double)x, (double)y, (double)sx, (double)sy, (double)rot, iff_esc);
+        if (n < 0 || (size_t)n >= avail) {
+            out_json[pos] = '\0';
+            break;
+        }
+        pos += (size_t)n;
+    }
+
+    snprintf(out_json + pos, out_sz - pos, "]}\n");
+}
+
+void tattoo_handle_inject(int zone, int tattoo_id,
+                          bool has_slot, int slot_idx,
+                          bool has_x, float x,
+                          bool has_y, float y,
+                          bool has_scale, float scale,
+                          bool has_rotation, float rotation,
+                          char *out_json, size_t out_sz) {
+    if (!out_json || out_sz == 0) {
+        return;
+    }
+
+    void *user_data = NULL;
+    uint8_t *base = get_tattoo_array(&user_data);
+    if (!base) {
+        snprintf(out_json, out_sz,
+                 "{\"ok\":false,\"error\":\"myplayer_not_loaded\"}\n");
+        return;
+    }
+
+    if (zone < 0 || zone > TATTOO_MAX_ZONE) {
+        snprintf(out_json, out_sz,
+                 "{\"ok\":false,\"error\":\"invalid_zone\",\"max\":%d}\n", TATTOO_MAX_ZONE);
+        return;
+    }
+
+    if (tattoo_id < TATTOO_MIN_ID || tattoo_id > TATTOO_MAX_ID) {
+        snprintf(out_json, out_sz,
+                 "{\"ok\":false,\"error\":\"value_out_of_range\",\"min\":%d,\"max\":%d}\n",
+                 TATTOO_MIN_ID, TATTOO_MAX_ID);
+        return;
+    }
+
+    int count = count_occupied_slots(base);
+    int target_slot = -1;
+    if (!has_slot) {
+        if (count >= TATTOO_SLOT_COUNT) {
+            snprintf(out_json, out_sz,
+                     "{\"ok\":false,\"error\":\"slots_full\",\"max_slots\":%d}\n",
+                     TATTOO_SLOT_COUNT);
+            return;
+        }
+        target_slot = count;
+    } else {
+        if (slot_idx < 0 || slot_idx >= TATTOO_SLOT_COUNT || slot_idx > count) {
+            int max_allowed = (count < TATTOO_SLOT_COUNT) ? count : (TATTOO_SLOT_COUNT - 1);
+            snprintf(out_json, out_sz,
+                     "{\"ok\":false,\"error\":\"value_out_of_range\",\"max\":%d}\n",
+                     max_allowed);
+            return;
+        }
+        target_slot = slot_idx;
+    }
+
+    uint8_t *slot = base + (size_t)target_slot * TATTOO_SLOT_STRIDE;
+    TattooClearFn clear_fn = (TattooClearFn)(void *)game_va(VA_TATTOO_CLEAR);
+    TattooSetPosFn set_pos = (TattooSetPosFn)(void *)game_va(VA_TATTOO_SET_POS);
+    TattooSetScaleFn set_scale = (TattooSetScaleFn)(void *)game_va(VA_TATTOO_SET_SCALE);
+    TattooSetRotFn set_rot = (TattooSetRotFn)(void *)game_va(VA_TATTOO_SET_ROT);
+    TattooMarkDirtyFn mark_dirty = (TattooMarkDirtyFn)(void *)game_va(VA_TATTOO_MARK_DIRTY);
+
+    clear_fn(slot);
+
+    uint32_t cur = *(uint32_t *)(slot + 8);
+    uint32_t packed = (cur & ~TATTOO_SLOT_BITS) |
+                      ((uint32_t)tattoo_id & TATTOO_ID_MASK) |
+                      (((uint32_t)zone & TATTOO_ZONE_MASK) << TATTOO_ZONE_SHIFT);
+    *(uint32_t *)(slot + 8) = packed;
+
+    float use_x = has_x ? x : 0.0f;
+    float use_y = has_y ? y : 0.0f;
+    float use_scale = has_scale ? scale : 0.25f;
+    float use_rot = has_rotation ? rotation : 0.0f;
+
+    set_pos(slot, use_x, use_y);
+    set_scale(slot, use_scale, use_scale);
+    set_rot(slot, use_rot);
+    mark_dirty(user_data, 1);
+
+    int new_count = (target_slot == count) ? (count + 1) : count;
+    snprintf(out_json, out_sz,
+             "{\"ok\":true,\"slot\":%d,\"zone\":%d,\"tattoo_id\":%d,\"count\":%d}\n",
+             target_slot, zone, tattoo_id, new_count);
+}
+
+void tattoo_handle_remove(int slot_idx, char *out_json, size_t out_sz) {
+    if (!out_json || out_sz == 0) {
+        return;
+    }
+
+    void *user_data = NULL;
+    uint8_t *base = get_tattoo_array(&user_data);
+    if (!base) {
+        snprintf(out_json, out_sz,
+                 "{\"ok\":false,\"error\":\"myplayer_not_loaded\"}\n");
+        return;
+    }
+
+    int count = count_occupied_slots(base);
+    if (slot_idx < 0 || slot_idx >= count) {
+        snprintf(out_json, out_sz,
+                 "{\"ok\":false,\"error\":\"value_out_of_range\",\"count\":%d}\n", count);
+        return;
+    }
+
+    if (slot_idx < count - 1) {
+        memmove(base + (size_t)slot_idx * TATTOO_SLOT_STRIDE,
+                base + (size_t)(slot_idx + 1) * TATTOO_SLOT_STRIDE,
+                (size_t)(count - 1 - slot_idx) * TATTOO_SLOT_STRIDE);
+    }
+
+    TattooClearFn clear_fn = (TattooClearFn)(void *)game_va(VA_TATTOO_CLEAR);
+    TattooMarkDirtyFn mark_dirty = (TattooMarkDirtyFn)(void *)game_va(VA_TATTOO_MARK_DIRTY);
+
+    clear_fn(base + (size_t)(count - 1) * TATTOO_SLOT_STRIDE);
+    mark_dirty(user_data, 1);
+
+    snprintf(out_json, out_sz,
+             "{\"ok\":true,\"removed_slot\":%d,\"count\":%d}\n",
+             slot_idx, count - 1);
+}
+
+void tattoo_handle_clear(char *out_json, size_t out_sz) {
+    if (!out_json || out_sz == 0) {
+        return;
+    }
+
+    void *user_data = NULL;
+    uint8_t *base = get_tattoo_array(&user_data);
+    if (!base) {
+        snprintf(out_json, out_sz,
+                 "{\"ok\":false,\"error\":\"myplayer_not_loaded\"}\n");
+        return;
+    }
+
+    int prev_count = count_occupied_slots(base);
+    TattooClearFn clear_fn = (TattooClearFn)(void *)game_va(VA_TATTOO_CLEAR);
+    TattooMarkDirtyFn mark_dirty = (TattooMarkDirtyFn)(void *)game_va(VA_TATTOO_MARK_DIRTY);
+
+    for (int i = 0; i < TATTOO_SLOT_COUNT; i++) {
+        clear_fn(base + (size_t)i * TATTOO_SLOT_STRIDE);
+    }
+    mark_dirty(user_data, 1);
+
+    snprintf(out_json, out_sz,
+             "{\"ok\":true,\"cleared\":%d}\n", prev_count);
+}
+
+bool tattoo_dump_catalog(const char *catalog_path) {
+    if (!catalog_path || catalog_path[0] == '\0') {
+        return false;
+    }
+
+    char tmp_path[520];
+    int pn = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", catalog_path);
+    if (pn < 0 || (size_t)pn >= sizeof(tmp_path)) {
+        return false;
+    }
+
+    FILE *f = fopen(tmp_path, "wb");
+    if (!f) {
+        return false;
+    }
+
+    bool ok = (fprintf(f, "{\n  \"tattoos\": [\n") >= 0);
+    int written = 0;
+    for (int id = TATTOO_MIN_ID; ok && id <= TATTOO_MAX_ID; id++) {
+        char iff_utf8[256] = {0};
+        if (!get_tattoo_iff_utf8(id, iff_utf8, sizeof(iff_utf8))) {
+            continue;
+        }
+        char iff_esc[512] = {0};
+        json_escape_str(iff_utf8, iff_esc, sizeof(iff_esc));
+        if (fprintf(f, "%s    {\"id\":%d,\"name\":\"%s\",\"path\":\"%s\"}",
+                    written == 0 ? "" : ",\n", id, iff_esc, iff_esc) < 0) {
+            ok = false;
+        } else {
+            written++;
+        }
+    }
+    if (ok && fprintf(f, "\n  ]\n}\n") < 0) {
+        ok = false;
+    }
+    if (fclose(f) != 0) {
+        ok = false;
+    }
+    if (!ok) {
+        DeleteFileA(tmp_path);
+        return false;
+    }
+    if (!MoveFileExA(tmp_path, catalog_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileA(tmp_path);
+        return false;
+    }
+    return true;
+}

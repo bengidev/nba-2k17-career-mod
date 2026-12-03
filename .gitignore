@@ -1,0 +1,22 @@
+# Ignore everything in the Wine/CrossOver game folder by default
+/*
+
+# Explicitly track only mod source, CLI, Web UI, patcher, tests, and docs
+!/.gitignore
+!/README.md
+!/nba2k17_mod.py
+!/patch_nba2k17_offline_currency.py
+!/test_patch_nba2k17.py
+!/mod_src/
+!/mod_cli/
+!/tests/
+!/docs/
+
+# Ignore caches and temporary build artifacts inside tracked directories
+__pycache__/
+*.py[cod]
+*.tmp
+*.o
+*.dll
+*.exe
+.DS_Store

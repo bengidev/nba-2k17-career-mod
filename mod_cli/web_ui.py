@@ -40,6 +40,7 @@ from mod_cli.catalog import (
 from mod_cli.ipc_client import IPCClient
 from mod_cli.save_backup import backup_saves
 from mod_cli.superstars import get_superstar_pack, list_superstar_packs
+from mod_cli.tattoo_presets import apply_tattoo_preset, get_tattoo_preset, list_tattoo_presets
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -321,6 +322,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             "/api/accessories": lambda: self._handle_get_accessories(query),
             "/api/shoes": lambda: self._handle_get_shoes(query),
             "/api/tattoos": lambda: self._handle_get_tattoos(query),
+            "/api/tattoos/presets": lambda: self._handle_get_tattoo_presets(),
             "/api/superstars": lambda: self._handle_get_superstars(),
         }
         handler = routes.get(path)
@@ -348,6 +350,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             "/api/tattoos/inject": self._handle_post_tattoos_inject,
             "/api/tattoos/remove": self._handle_post_tattoos_remove,
             "/api/tattoos/clear": self._handle_post_tattoos_clear,
+            "/api/tattoos/presets/apply": self._handle_post_tattoos_presets_apply,
             "/api/superstars/apply": self._handle_post_superstars_apply,
         }
         handler = routes.get(path)
@@ -908,6 +911,26 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             err = str(resp.get("error", "tattoo_clear_failed"))
             return _ipc_error_status(err), {"ok": False, "error": err}
         return 200, {"ok": True, "cleared": resp.get("cleared", 0)}
+
+    def _handle_get_tattoo_presets(self) -> tuple[int, dict[str, Any]]:
+        return 200, {"ok": True, "presets": list_tattoo_presets()}
+
+    def _handle_post_tattoos_presets_apply(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        preset_id = str(body.get("id", "")).strip()
+        get_tattoo_preset(preset_id)
+        clear_existing = body.get("clear_existing", True)
+        if not isinstance(clear_existing, bool):
+            raise ValueError(f"Invalid 'clear_existing' value {clear_existing!r}: expected boolean")
+
+        res = apply_tattoo_preset(
+            self._client(),
+            preset_id,
+            clear_existing=clear_existing,
+        )
+        if not res.get("ok"):
+            err = str(res.get("error", "tattoo_inject_failed"))
+            return _ipc_error_status(err), res
+        return 200, res
 
     def _handle_get_superstars(self) -> tuple[int, dict[str, Any]]:
         return 200, {"ok": True, "packs": list_superstar_packs()}
@@ -1650,6 +1673,22 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
   <!-- TAB 5: TATTOOS -->
   <section id="tab-tattoos" class="tab-panel">
+    <div class="card">
+      <div class="between" style="margin-bottom: 12px;">
+        <div>
+          <h3>Tattoo Presets (1-Click Full Layouts)</h3>
+          <div class="muted">Pre-calibrated non-overlapping tattoo layouts using NBA 2K17 UV bounds. Save MyCAREER in-game afterward to persist.</div>
+        </div>
+        <label class="row" style="font-size: 12px; color: var(--muted); cursor: pointer;">
+          <input id="tattoo-preset-clear" type="checkbox" checked />
+          Replace existing tattoos before applying
+        </label>
+      </div>
+      <div id="tattoo-presets-grid" class="superstar-grid">
+        <div class="card muted">Open this tab to load Tattoo Presets...</div>
+      </div>
+    </div>
+
     <div class="grid-2">
       <div class="card">
         <div class="between" style="margin-bottom: 10px;">
@@ -1718,6 +1757,7 @@ const state = {
   accessories: [],
   shoes: [],
   tattooCatalog: [],
+  tattooPresets: [],
   roster: [],
   superstars: [],
 };
@@ -1792,7 +1832,7 @@ document.querySelectorAll('#main-tabs button').forEach(btn => {
     if (btn.dataset.tab === 'animations') { loadAnimations(); loadPresets(); }
     if (btn.dataset.tab === 'accessories') loadAccessories();
     if (btn.dataset.tab === 'shoes') loadShoes();
-    if (btn.dataset.tab === 'tattoos') loadTattoos();
+    if (btn.dataset.tab === 'tattoos') { loadTattoos(); loadTattooPresets(); }
   });
 });
 
@@ -2230,6 +2270,63 @@ document.getElementById('btn-tattoo-clear').addEventListener('click', async () =
 
 document.getElementById('tattoo-search').addEventListener('input', loadTattoos);
 document.getElementById('btn-tattoo-reload').addEventListener('click', loadTattoos);
+
+async function loadTattooPresets() {
+  try {
+    const data = await api('/api/tattoos/presets');
+    state.tattooPresets = data.presets || [];
+    renderTattooPresets();
+  } catch (err) {
+    const grid = document.getElementById('tattoo-presets-grid');
+    if (grid) grid.innerHTML = `<div class="card muted">${esc(err.message)}</div>`;
+  }
+}
+
+function renderTattooPresets() {
+  const grid = document.getElementById('tattoo-presets-grid');
+  if (!grid) return;
+  if (!state.tattooPresets.length) {
+    grid.innerHTML = '<div class="card muted">No tattoo presets available.</div>';
+    return;
+  }
+  grid.innerHTML = state.tattooPresets.map(p => `
+    <div class="superstar-card" style="border-top-color: ${esc(p.accent || '#64748b')};">
+      <div>
+        <div class="between">
+          <h3>${esc(p.name)}</h3>
+          <span class="badge mono">${esc(p.slot_count)} slots</span>
+        </div>
+        <div class="superstar-sub">${esc(p.subtitle)}</div>
+        <ul class="superstar-list">
+          ${(p.highlights || []).map(h => `<li>${esc(h)}</li>`).join('')}
+        </ul>
+      </div>
+      <div class="row">
+        <button class="btn primary sm" data-tat-preset-id="${esc(p.id)}">Apply Preset</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+document.getElementById('tattoo-presets-grid')?.addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-tat-preset-id]');
+  if (!btn) return;
+  const presetId = btn.dataset.tatPresetId;
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Applying...';
+  try {
+    const clearExisting = Boolean(document.getElementById('tattoo-preset-clear')?.checked);
+    const res = await api('/api/tattoos/presets/apply', 'POST', { id: presetId, clear_existing: clearExisting });
+    toast(`Applied ${res.name} (${res.applied_tattoos} tattoos)`, 'ok');
+    loadTattoos();
+  } catch (err) {
+    toast('Preset failed: ' + err.message, 'err');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+});
 
 loadStatus();
 setInterval(loadStatus, 5000);

@@ -30,6 +30,7 @@ from mod_cli.catalog import (
 )
 from mod_cli.ipc_client import IPCClient
 from mod_cli.save_backup import backup_saves, restore_saves
+from mod_cli.tattoo_presets import apply_tattoo_preset, list_tattoo_presets
 from mod_cli.web_ui import run_web_ui
 from mod_cli.wine_reg import install_dinput8_override, restore_user_reg
 
@@ -760,6 +761,47 @@ def _cmd_tattoos_clear(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_tattoos_preset_list(args: argparse.Namespace) -> int:
+    del args
+    presets = list_tattoo_presets()
+    for preset in presets:
+        print(
+            f"[{preset['id']}] {preset['name']} — {preset['subtitle']} "
+            f"({preset['slot_count']} slots)"
+        )
+    print(f"Total tattoo presets: {len(presets)}")
+    return 0
+
+
+def _cmd_tattoos_preset_apply(args: argparse.Namespace) -> int:
+    client = IPCClient(Path(args.ipc_dir))
+    try:
+        res = apply_tattoo_preset(
+            client,
+            args.preset_id,
+            clear_existing=not args.keep_existing,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    if not res.get("ok"):
+        err = res.get("error", "unknown_error")
+        stage = res.get("stage", "tattoo_inject")
+        applied = int(res.get("applied_tattoos", 0))
+        print(
+            f"Tattoo preset apply failed during {stage} (applied={applied}): {err}",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(
+        f"Applied tattoo preset '{res['id']}' ({res['applied_tattoos']} tattoo(s), "
+        f"cleared={res['cleared']})."
+    )
+    return 0
+
+
 def _cmd_menus_unlock(args: argparse.Namespace) -> int:
     return _toggle_unlock_flag(
         ipc_dir=Path(args.ipc_dir),
@@ -986,6 +1028,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_tat_clear = tattoos_sub.add_parser("clear", help="Clear all MyPLAYER tattoo slots")
     p_tat_clear.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
     p_tat_clear.set_defaults(func=_cmd_tattoos_clear)
+
+    p_tat_preset = tattoos_sub.add_parser("preset", help="List or apply built-in tattoo presets")
+    tat_preset_sub = p_tat_preset.add_subparsers(dest="tattoos_preset_cmd", required=True)
+
+    p_tat_preset_list = tat_preset_sub.add_parser("list", help="List available built-in tattoo presets")
+    p_tat_preset_list.set_defaults(func=_cmd_tattoos_preset_list)
+
+    p_tat_preset_apply = tat_preset_sub.add_parser("apply", help="Apply a built-in tattoo preset")
+    p_tat_preset_apply.add_argument("preset_id", help="Built-in tattoo preset ID")
+    p_tat_preset_apply.add_argument(
+        "--keep-existing",
+        action="store_true",
+        help="Append preset tattoos instead of clearing existing slots first",
+    )
+    p_tat_preset_apply.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
+    p_tat_preset_apply.set_defaults(func=_cmd_tattoos_preset_apply)
 
     p_menus = sub.add_parser("menus", help="Unlock offline MyCAREER appearance menus")
     menus_sub = p_menus.add_subparsers(dest="menus_cmd", required=True)

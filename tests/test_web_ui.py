@@ -484,6 +484,93 @@ class TestWebUI(unittest.TestCase):
 
                     code, _ = self._request(base_url, "POST", "/api/superstars/apply", {"id": "nonexistent"})
                     self.assertEqual(code, 400)
+
+                    # Tattoo Presets API & UI
+                    self.assertIn("tattoo-presets-grid", html)
+                    self.assertIn("/api/tattoos/presets/apply", html)
+
+                    code, tp_res = self._request(base_url, "GET", "/api/tattoos/presets")
+                    self.assertEqual(code, 200)
+                    self.assertTrue(tp_res["ok"])
+                    self.assertEqual(tp_res["presets"][0]["id"], "japanese_irezumi_greyscale")
+                    self.assertEqual(tp_res["presets"][0]["slot_count"], 27)
+
+                    sent_ss_cmds.clear()
+                    code, tp_apply = self._request(
+                        base_url,
+                        "POST",
+                        "/api/tattoos/presets/apply",
+                        {"id": "japanese_irezumi_greyscale"},
+                    )
+                    self.assertEqual(code, 200)
+                    self.assertTrue(tp_apply["ok"])
+                    self.assertEqual(tp_apply["applied_tattoos"], 27)
+                    self.assertEqual(sent_ss_cmds[0], "tattoo_clear")
+                    self.assertEqual(len(sent_ss_cmds), 28)
+
+                    sent_ss_cmds.clear()
+                    code, tp_keep = self._request(
+                        base_url,
+                        "POST",
+                        "/api/tattoos/presets/apply",
+                        {"id": "japanese_irezumi_greyscale", "clear_existing": False},
+                    )
+                    self.assertEqual(code, 200)
+                    self.assertEqual(tp_keep["applied_tattoos"], 27)
+                    self.assertNotIn("tattoo_clear", sent_ss_cmds)
+                    self.assertEqual(len(sent_ss_cmds), 27)
+
+                    code, _ = self._request(
+                        base_url,
+                        "POST",
+                        "/api/tattoos/presets/apply",
+                        {"id": "nonexistent"},
+                    )
+                    self.assertEqual(code, 400)
+                    code, _ = self._request(
+                        base_url,
+                        "POST",
+                        "/api/tattoos/presets/apply",
+                        {"id": "japanese_irezumi_greyscale", "clear_existing": "yes"},
+                    )
+                    self.assertEqual(code, 400)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=2.0)
+
+    def test_web_ui_tattoo_preset_mid_apply_failure_returns_409(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            ipc_dir = root / "mod_ipc"
+            ipc_dir.mkdir(parents=True)
+            inject_calls = 0
+
+            def fake_send_command(cmd: str, payload: dict | None = None, timeout_sec: float = 5.0) -> dict:
+                nonlocal inject_calls
+                del payload, timeout_sec
+                if cmd == "tattoo_clear":
+                    return {"ok": True, "cleared": 1}
+                if cmd == "tattoo_inject":
+                    inject_calls += 1
+                    if inject_calls >= 3:
+                        return {"ok": False, "error": "slots_full"}
+                    return {"ok": True, "slot": inject_calls - 1, "count": inject_calls}
+                return {"ok": True}
+
+            with patch.object(IPCClient, "send_command", side_effect=fake_send_command):
+                server, thread, base_url = self._start_server(ipc_dir, root / "r", root / "b")
+                try:
+                    code, err = self._request(
+                        base_url,
+                        "POST",
+                        "/api/tattoos/presets/apply",
+                        {"id": "japanese_irezumi_greyscale"},
+                    )
+                    self.assertEqual(code, 409)
+                    self.assertFalse(err["ok"])
+                    self.assertEqual(err["error"], "slots_full")
+                    self.assertEqual(err["applied_tattoos"], 2)
                 finally:
                     server.shutdown()
                     server.server_close()

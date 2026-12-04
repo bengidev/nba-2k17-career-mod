@@ -1352,6 +1352,89 @@ class TestCatalogAndCli(unittest.TestCase):
             "Dragon 01 Color",
         )
 
+    def test_cli_tattoos_preset_list_and_apply(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ipc_dir = Path(tmpdir) / "mod_ipc"
+            ipc_dir.mkdir(parents=True, exist_ok=True)
+
+            # `tattoos preset list` works offline without IPC
+            with patch.object(nba2k17_mod, "IPCClient") as mock_ipc_cls:
+                stdout_list = io.StringIO()
+                with patch("sys.stdout", stdout_list):
+                    rc_list = nba2k17_mod.main(["tattoos", "preset", "list"])
+                self.assertEqual(rc_list, 0)
+                mock_ipc_cls.assert_not_called()
+                out = stdout_list.getvalue()
+                self.assertIn("japanese_irezumi_greyscale", out)
+                self.assertIn("27 slots", out)
+
+            with patch.object(nba2k17_mod, "IPCClient") as mock_ipc_cls:
+                sent: list[tuple[str, dict | None]] = []
+
+                def fake_send(cmd: str, payload: dict | None = None) -> dict:
+                    sent.append((cmd, payload))
+                    if cmd == "tattoo_clear":
+                        return {"ok": True, "cleared": 1}
+                    return {"ok": True, "slot": len(sent) - 1, "count": len(sent) - 1}
+
+                mock_ipc_cls.return_value.send_command.side_effect = fake_send
+
+                # Apply default (clears first + 27 injects)
+                stdout_apply = io.StringIO()
+                with patch("sys.stdout", stdout_apply):
+                    rc_apply = nba2k17_mod.main(
+                        [
+                            "tattoos",
+                            "preset",
+                            "apply",
+                            "japanese_irezumi_greyscale",
+                            "--ipc-dir",
+                            str(ipc_dir),
+                        ]
+                    )
+                self.assertEqual(rc_apply, 0)
+                self.assertEqual(sent[0][0], "tattoo_clear")
+                self.assertEqual(len(sent), 28)
+                self.assertTrue(all(cmd == "tattoo_inject" for cmd, _ in sent[1:]))
+                self.assertIn("27 tattoo", stdout_apply.getvalue())
+
+                # Apply with --keep-existing (skips tattoo_clear)
+                sent.clear()
+                stdout_keep = io.StringIO()
+                with patch("sys.stdout", stdout_keep):
+                    rc_keep = nba2k17_mod.main(
+                        [
+                            "tattoos",
+                            "preset",
+                            "apply",
+                            "japanese_irezumi_greyscale",
+                            "--keep-existing",
+                            "--ipc-dir",
+                            str(ipc_dir),
+                        ]
+                    )
+                self.assertEqual(rc_keep, 0)
+                self.assertEqual(len(sent), 27)
+                self.assertTrue(all(cmd == "tattoo_inject" for cmd, _ in sent))
+
+                # Unknown preset fails cleanly with rc=1 without sending IPC
+                sent.clear()
+                stderr_bad = io.StringIO()
+                with patch("sys.stderr", stderr_bad):
+                    rc_bad = nba2k17_mod.main(
+                        [
+                            "tattoos",
+                            "preset",
+                            "apply",
+                            "nonexistent",
+                            "--ipc-dir",
+                            str(ipc_dir),
+                        ]
+                    )
+                self.assertEqual(rc_bad, 1)
+                self.assertEqual(len(sent), 0)
+                self.assertIn("Unknown tattoo preset", stderr_bad.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

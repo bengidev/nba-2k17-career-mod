@@ -49,8 +49,16 @@
 #define VA_TATTOO_RT_ARMS           0x1495893b0ULL
 #define VA_TATTOO_RT_NECK           0x1495893c0ULL
 #define VA_TATTOO_RT_LEGS           0x1495893d0ULL
-#define VA_EDIT_MP_TATTOO_INIT      0x140d2e0e0ULL
-#define VA_EDIT_MP_TATTOO_CLOSE     0x140d0fc50ULL
+#define VA_EDIT_MP_TATTOO_INIT         0x140d2e0e0ULL
+#define VA_EDIT_MP_TATTOO_CLOSE        0x140d0fc50ULL
+#define VA_RESOURCE_MGR                0x142202c90ULL
+#define VA_PLAYERCREATE_ARCHIVE_HANDLE 0x149566ae0ULL
+#define VA_PLAYERCREATE_IFF_WSTR       0x141c1ccd8ULL
+#define VA_ARCHIVE_REGISTRY            0x1496cde38ULL
+#define VA_LOAD_RESOURCE_ARCHIVE       0x1407136e0ULL
+#define VA_UNLOAD_RESOURCE_ARCHIVE     0x14071c070ULL
+#define VA_FIND_ARCHIVE_BY_HASH        0x14130bee0ULL
+#define HASH_PLAYERCREATE_IFF          0x2fae3e31u
 
 /* Verified offline tattoo menu, rebuild & bake-save patches (zero conflict with currency patches) */
 #define VA_TATTOO_MENU_GATE  0x140d273bcULL
@@ -94,17 +102,28 @@ typedef int (*RtCreateFn)(void *rt, uint32_t fmt, uint32_t width, uint32_t heigh
 typedef void (*RtReleaseGpuFn)(void *rt);
 typedef void (*RtVirtualDtorFn)(void *rt, int del_flag);
 typedef void (*EditMpTattooLifecycleFn)(void *self);
+typedef void *(*FindArchiveByHashFn)(void *registry, uint32_t hash);
+typedef int (*LoadResourceArchiveFn)(
+    void *res_mgr, void *archive_handle, uint32_t hash, const wchar_t *wname,
+    void *a5, void *a6, void *a7, void *a8, void *a9, uint32_t a10,
+    void *a11, uint32_t a12, uint32_t a13, uint32_t tag, uint32_t line);
+typedef void (*UnloadResourceArchiveFn)(
+    void *res_mgr, uint32_t hash, void *sub_reg, void *cb, void *cb_ctx);
 
 static bool g_spoofed_owned_tattoos = false;
 static bool g_tattoos_unlocked = false;
 static bool g_own_live_rts = false;
+static bool g_own_playercreate_iff = false;
+static bool g_pc_load_pending = false;
 static bool g_tattoo_hooks_installed = false;
 static EditMpTattooLifecycleFn g_orig_edit_mp_tattoo_init = NULL;
 static EditMpTattooLifecycleFn g_orig_edit_mp_tattoo_close = NULL;
 
 static uint8_t *get_tattoo_array(void **out_user_data);
 static int count_occupied_slots(const uint8_t *base);
+static void sync_ui_tattoo_staging(const uint8_t *base);
 static void tattoo_release_own_render_targets(void);
+static void tattoo_release_own_playercreate_archive(void);
 
 static void json_escape_str(const char *src, char *dst, size_t dst_sz) {
     if (!dst || dst_sz == 0) {
@@ -269,6 +288,7 @@ bool tattoo_set_unlock(bool enable) {
         }
         if (game_api_is_main_thread()) {
             tattoo_release_own_render_targets();
+            tattoo_release_own_playercreate_archive();
         }
         revert_owned_tattoo_spoof_if_active();
         g_tattoos_unlocked = false;
@@ -390,6 +410,38 @@ void tattoo_handle_slots(char *out_json, size_t out_sz) {
     snprintf(out_json + pos, out_sz - pos, "]}\n");
 }
 
+static void get_default_zone_transform(int zone, float *out_x, float *out_y, float *out_scale) {
+    /* Native per-zone placement defaults from TattooUI (0x140d2b351..0x140d2b3df) */
+    switch (zone) {
+    case 0: /* left_arm */
+        *out_x = 0.21f;
+        *out_y = -0.27f;
+        *out_scale = 0.40f;
+        break;
+    case 1: /* right_arm */
+        *out_x = 0.13f;
+        *out_y = -0.27f;
+        *out_scale = 0.40f;
+        break;
+    case 4: /* left_leg */
+    case 5: /* right_leg */
+        *out_x = -0.09f;
+        *out_y = -0.16f;
+        *out_scale = 0.30f;
+        break;
+    case 6: /* head_neck */
+        *out_x = -0.47f;
+        *out_y = 0.31f;
+        *out_scale = 0.25f;
+        break;
+    default: /* 2: chest, 3: back */
+        *out_x = 0.0f;
+        *out_y = 0.0f;
+        *out_scale = 0.25f;
+        break;
+    }
+}
+
 void tattoo_handle_inject(int zone, int tattoo_id,
                           bool has_slot, int slot_idx,
                           bool has_x, float x,
@@ -458,9 +510,14 @@ void tattoo_handle_inject(int zone, int tattoo_id,
                       (((uint32_t)zone & TATTOO_ZONE_MASK) << TATTOO_ZONE_SHIFT);
     *(uint32_t *)(slot + 8) = packed;
 
-    float use_x = has_x ? x : 0.0f;
-    float use_y = has_y ? y : 0.0f;
-    float use_scale = has_scale ? scale : 0.25f;
+    float def_x = 0.0f;
+    float def_y = 0.0f;
+    float def_scale = 0.25f;
+    get_default_zone_transform(zone, &def_x, &def_y, &def_scale);
+
+    float use_x = has_x ? x : def_x;
+    float use_y = has_y ? y : def_y;
+    float use_scale = has_scale ? scale : def_scale;
     float use_rot = has_rotation ? rotation : 0.0f;
 
     set_pos(slot, use_x, use_y);
@@ -676,20 +733,116 @@ static bool alloc_single_tattoo_rt(uint64_t slot_va, uint32_t dim,
     return ok != 0;
 }
 
+static bool tattoo_is_playercreate_loaded(void) {
+    void *registry = (void *)game_va(VA_ARCHIVE_REGISTRY);
+    if (!game_api_is_readable(registry, 0x20)) {
+        return false;
+    }
+    FindArchiveByHashFn find_archive = (FindArchiveByHashFn)(void *)game_va(VA_FIND_ARCHIVE_BY_HASH);
+    return find_archive(registry, HASH_PLAYERCREATE_IFF) != NULL;
+}
+
+static void tattoo_release_own_playercreate_archive(void) {
+    if (!g_own_playercreate_iff || !game_api_is_main_thread()) {
+        return;
+    }
+    void *res_mgr = (void *)game_va(VA_RESOURCE_MGR);
+    if (game_api_is_readable(res_mgr, 0x40)) {
+        UnloadResourceArchiveFn unload_archive =
+            (UnloadResourceArchiveFn)(void *)game_va(VA_UNLOAD_RESOURCE_ARCHIVE);
+        unload_archive(res_mgr, HASH_PLAYERCREATE_IFF, NULL, NULL, NULL);
+    }
+    g_own_playercreate_iff = false;
+    g_pc_load_pending = false;
+}
+
+static void rebuild_live_tattoos(void *user_data, const uint8_t *base) {
+    if (!user_data || !base) {
+        return;
+    }
+    sync_ui_tattoo_staging(base);
+    TattooMarkDirtyFn mark_dirty = (TattooMarkDirtyFn)(void *)game_va(VA_TATTOO_MARK_DIRTY);
+    ClearTattooCacheFn clear_cache = (ClearTattooCacheFn)(void *)game_va(VA_CLEAR_TATTOO_CACHE);
+    RebuildTattooTextureFn rebuild_tex =
+        (RebuildTattooTextureFn)(void *)game_va(VA_REBUILD_TATTOO_TEXTURE);
+    mark_dirty(user_data, 1);
+    clear_cache();
+    rebuild_tex(4);
+}
+
+static bool tattoo_ensure_playercreate_archive(void *user_data, const uint8_t *base) {
+    if (!game_api_is_main_thread()) {
+        return false;
+    }
+    if (tattoo_is_playercreate_loaded()) {
+        if (g_pc_load_pending) {
+            g_pc_load_pending = false;
+            int occ = base ? count_occupied_slots(base) : 0;
+            static LONG s_ready_logs = 0;
+            if (InterlockedIncrement(&s_ready_logs) <= 16) {
+                mod_ipc_log("[tattoos] playercreate.iff (0x%08x) loaded and ready (occupied_slots=%d)",
+                            HASH_PLAYERCREATE_IFF, occ);
+            }
+            if (occ > 0) {
+                rebuild_live_tattoos(user_data, base);
+            }
+        }
+        return true;
+    }
+    if (g_pc_load_pending) {
+        return false;
+    }
+    const int32_t *active_flag = (const int32_t *)game_va(VA_TATTOO_RT_ACTIVE_FLAG);
+    if (!g_own_live_rts && game_api_is_readable(active_flag, sizeof(int32_t)) && *active_flag != 0) {
+        return false;
+    }
+
+    const uint64_t *handle = (const uint64_t *)game_va(VA_PLAYERCREATE_ARCHIVE_HANDLE);
+    void *res_mgr = (void *)game_va(VA_RESOURCE_MGR);
+    const wchar_t *iff_wstr = (const wchar_t *)game_va(VA_PLAYERCREATE_IFF_WSTR);
+    if (!game_api_is_readable(handle, 0x20) ||
+        !game_api_is_readable(res_mgr, 0x40) ||
+        !game_api_is_readable(iff_wstr, 34)) {
+        return false;
+    }
+    /* Guard against linking assert at 0x141369a8b if handle+0x10 is already non-empty */
+    if (handle[2] != 0ULL && handle[2] != (uint64_t)(uintptr_t)handle) {
+        return false;
+    }
+
+    LoadResourceArchiveFn load_archive =
+        (LoadResourceArchiveFn)(void *)game_va(VA_LOAD_RESOURCE_ARCHIVE);
+    load_archive(res_mgr, (void *)handle, HASH_PLAYERCREATE_IFF, iff_wstr,
+                 NULL, NULL, NULL, NULL, NULL, 0u,
+                 NULL, 1u, 2u, 0xfec12778u, 0x29bu);
+    g_own_playercreate_iff = true;
+    g_pc_load_pending = true;
+
+    static LONG s_queue_logs = 0;
+    if (InterlockedIncrement(&s_queue_logs) <= 16) {
+        mod_ipc_log("[tattoos] Queued playercreate.iff (0x%08x) load for live 3D TattooCompositor",
+                    HASH_PLAYERCREATE_IFF);
+    }
+    return false;
+}
+
 void tattoo_ensure_live_render_targets(void) {
     if (!game_api_is_main_thread()) {
         return;
     }
-    int32_t *active_flag = (int32_t *)game_va(VA_TATTOO_RT_ACTIVE_FLAG);
-    if (!game_api_is_readable(active_flag, sizeof(int32_t)) || *active_flag != 0) {
-        return;
-    }
-
-    uint8_t *base = get_tattoo_array(NULL);
+    void *user_data = NULL;
+    uint8_t *base = get_tattoo_array(&user_data);
     if (!base) {
         return;
     }
     if (!g_tattoos_unlocked && count_occupied_slots(base) == 0) {
+        return;
+    }
+
+    (void)tattoo_ensure_playercreate_archive(user_data, base);
+
+    int32_t *active_flag = (int32_t *)game_va(VA_TATTOO_RT_ACTIVE_FLAG);
+    if (!game_api_is_readable(active_flag, sizeof(int32_t)) || *active_flag != 0) {
         return;
     }
 
@@ -719,8 +872,9 @@ void tattoo_ensure_live_render_targets(void) {
         *active_flag = 1;
         static LONG s_rt_log_count = 0;
         if (InterlockedIncrement(&s_rt_log_count) <= 8) {
-            mod_ipc_log("[tattoos] Initialized live 3D TattooCompositor RTs (arms=%ux%u body=%ux%u)",
-                        dim_arms, dim_arms, dim_chest, dim_chest);
+            mod_ipc_log("[tattoos] Initialized live 3D TattooCompositor RTs (arms=%ux%u body=%ux%u occupied=%d pc_loaded=%d)",
+                        dim_arms, dim_arms, dim_chest, dim_chest,
+                        count_occupied_slots(base), tattoo_is_playercreate_loaded() ? 1 : 0);
         }
     } else {
         tattoo_release_own_render_targets();
@@ -729,6 +883,7 @@ void tattoo_ensure_live_render_targets(void) {
 
 static void hook_edit_mp_tattoo_init(void *self) {
     tattoo_release_own_render_targets();
+    tattoo_release_own_playercreate_archive();
     if (g_orig_edit_mp_tattoo_init) {
         g_orig_edit_mp_tattoo_init(self);
     }
@@ -776,19 +931,15 @@ void tattoo_refresh_on_main_thread(void) {
     if (!base) {
         return;
     }
-    sync_ui_tattoo_staging(base);
-    if (g_own_live_rts) {
-        tattoo_release_own_render_targets();
-    }
     tattoo_ensure_live_render_targets();
+    rebuild_live_tattoos(user_data, base);
 
-    TattooMarkDirtyFn mark_dirty = (TattooMarkDirtyFn)(void *)game_va(VA_TATTOO_MARK_DIRTY);
-    ClearTattooCacheFn clear_cache = (ClearTattooCacheFn)(void *)game_va(VA_CLEAR_TATTOO_CACHE);
-    RebuildTattooTextureFn rebuild_tex =
-        (RebuildTattooTextureFn)(void *)game_va(VA_REBUILD_TATTOO_TEXTURE);
-    mark_dirty(user_data, 1);
-    clear_cache();
-    rebuild_tex(4);
+    const int32_t *active_flag = (const int32_t *)game_va(VA_TATTOO_RT_ACTIVE_FLAG);
+    int rt_active = game_api_is_readable(active_flag, sizeof(int32_t)) ? *active_flag : 0;
+    mod_ipc_log("[tattoos] Refreshed live tattoos (occupied_slots=%d pc_loaded=%d rt_active=%d)",
+                count_occupied_slots(base),
+                tattoo_is_playercreate_loaded() ? 1 : 0,
+                rt_active);
 }
 
 void tattoo_sync_on_mycourt_entry(void) {
@@ -800,17 +951,12 @@ void tattoo_sync_on_mycourt_entry(void) {
     if (!base) {
         return;
     }
-    if (!g_tattoos_unlocked && count_occupied_slots(base) == 0) {
+    int occ = count_occupied_slots(base);
+    if (!g_tattoos_unlocked && occ == 0) {
         return;
     }
     tattoo_ensure_live_render_targets();
-    TattooMarkDirtyFn mark_dirty = (TattooMarkDirtyFn)(void *)game_va(VA_TATTOO_MARK_DIRTY);
-    ClearTattooCacheFn clear_cache = (ClearTattooCacheFn)(void *)game_va(VA_CLEAR_TATTOO_CACHE);
-    RebuildTattooTextureFn rebuild_tex =
-        (RebuildTattooTextureFn)(void *)game_va(VA_REBUILD_TATTOO_TEXTURE);
-    mark_dirty(user_data, 1);
-    clear_cache();
-    rebuild_tex(4);
-    mod_ipc_log("[tattoos] Synced MyCOURT tattoo state (unlocked=%d)",
-                g_tattoos_unlocked ? 1 : 0);
+    rebuild_live_tattoos(user_data, base);
+    mod_ipc_log("[tattoos] Synced MyCOURT tattoo state (unlocked=%d occupied=%d pc_loaded=%d)",
+                g_tattoos_unlocked ? 1 : 0, occ, tattoo_is_playercreate_loaded() ? 1 : 0);
 }

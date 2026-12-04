@@ -182,11 +182,14 @@ class TestTattoosBinary(unittest.TestCase):
                         f"{entry.name} [0x{c_start:x}, 0x{c_end:x})",
                     )
 
-            # Verify RT helper VAs and RIP-relative globals against NBA2K17.exe.bak
+            # Verify RT + archive helper VAs and RIP-relative globals against NBA2K17.exe.bak
             fn_prologues = {
                 "VA_ENGINE_ALLOC": (0x14126A470, "48 89 5c 24 08 48 89 74 24 18"),
                 "VA_RT_CREATE": (0x1412FB450, "48 89 5c 24 08 48 89 6c 24 10"),
                 "VA_RT_RELEASE_GPU": (0x1412F9CC0, "48 89 5c 24 08 57 48 83 ec 20"),
+                "VA_LOAD_RESOURCE_ARCHIVE": (0x1407136E0, "48 89 5c 24 08 48 89 6c 24 10"),
+                "VA_UNLOAD_RESOURCE_ARCHIVE": (0x14071C070, "48 89 5c 24 18 89 54 24 10 57"),
+                "VA_FIND_ARCHIVE_BY_HASH": (0x14130BEE0, "48 8b 41 08 45 33 c0 48 83 c1"),
             }
             for fn_name, (expected_va, prefix_hex) in fn_prologues.items():
                 m_va = re.search(rf"#define\s+{fn_name}\s+0x([0-9a-fA-F]+)ULL", src)
@@ -206,6 +209,10 @@ class TestTattoosBinary(unittest.TestCase):
                 ("VA_TATTOO_RT_NECK", 0x140D2E4A0, 7, 3, 0x1495893C0),
                 ("VA_TATTOO_RT_LEGS", 0x140D2E551, 7, 3, 0x1495893D0),
                 ("VA_TATTOO_RT_ACTIVE_FLAG", 0x140D2E579, 10, 2, 0x14958939C),
+                ("VA_RESOURCE_MGR", 0x140D2E1E4, 7, 3, 0x142202C90),
+                ("VA_PLAYERCREATE_ARCHIVE_HANDLE", 0x140D2E1DD, 7, 3, 0x149566AE0),
+                ("VA_PLAYERCREATE_IFF_WSTR", 0x140D2E1D6, 7, 3, 0x141C1CCD8),
+                ("VA_ARCHIVE_REGISTRY", 0x14071C084, 7, 3, 0x1496CDE38),
             )
             for sym_name, insn_va, insn_len, disp_off, expected_target in rip_refs:
                 m_va = re.search(rf"#define\s+{sym_name}\s+0x([0-9a-fA-F]+)ULL", src)
@@ -215,6 +222,13 @@ class TestTattoosBinary(unittest.TestCase):
                 insn = f.read(insn_len)
                 disp = struct.unpack_from("<i", insn, disp_off)[0]
                 self.assertEqual(insn_va + insn_len + disp, expected_target)
+
+            m_hash = re.search(r"#define\s+HASH_PLAYERCREATE_IFF\s+0x([0-9a-fA-F]+)u", src)
+            self.assertIsNotNone(m_hash, "Missing HASH_PLAYERCREATE_IFF")
+            self.assertEqual(int(m_hash.group(1), 16), 0x2FAE3E31)
+            f.seek(_va_to_off(secs, 0x141C1CCD8))
+            expected_wstr = "playercreate.iff\x00".encode("utf-16-le")
+            self.assertEqual(f.read(len(expected_wstr)), expected_wstr)
 
 
 if __name__ == "__main__":

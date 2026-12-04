@@ -835,10 +835,10 @@ class TestCatalogAndCli(unittest.TestCase):
         self.assertEqual(
             TATTOO_ZONES,
             {
-                0: "chest",
-                1: "back",
-                2: "left_arm",
-                3: "right_arm",
+                0: "left_arm",
+                1: "right_arm",
+                2: "chest",
+                3: "back",
                 4: "left_leg",
                 5: "right_leg",
                 6: "head_neck",
@@ -848,8 +848,10 @@ class TestCatalogAndCli(unittest.TestCase):
             self.assertEqual(resolve_tattoo_zone(z_idx), z_idx)
             self.assertEqual(resolve_tattoo_zone(str(z_idx)), z_idx)
             self.assertEqual(resolve_tattoo_zone(z_name), z_idx)
-        self.assertEqual(resolve_tattoo_zone("left-arm"), 2)
-        self.assertEqual(resolve_tattoo_zone("Right Arm"), 3)
+        self.assertEqual(resolve_tattoo_zone("left-arm"), 0)
+        self.assertEqual(resolve_tattoo_zone("Right Arm"), 1)
+        self.assertEqual(resolve_tattoo_zone("chest"), 2)
+        self.assertEqual(resolve_tattoo_zone("back"), 3)
         self.assertEqual(resolve_tattoo_zone("head/neck"), 6)
         self.assertEqual(resolve_tattoo_zone("neck"), 6)
 
@@ -1035,7 +1037,7 @@ class TestCatalogAndCli(unittest.TestCase):
                     rc_slots = nba2k17_mod.main(["tattoos", "slots", "--ipc-dir", str(ipc_dir)])
                 self.assertEqual(rc_slots, 0)
                 mock_ipc.send_command.assert_called_once_with("tattoo_slots")
-                self.assertIn("left_arm(2)", stdout_slots.getvalue())
+                self.assertIn("chest(2)", stdout_slots.getvalue())
                 self.assertIn("Occupied slots: 1/100", stdout_slots.getvalue())
 
                 # tattoos inject by name + zone alias + optional transforms
@@ -1068,7 +1070,7 @@ class TestCatalogAndCli(unittest.TestCase):
                 mock_ipc.send_command.assert_called_once_with(
                     "tattoo_inject",
                     {
-                        "zone": 2,
+                        "zone": 0,
                         "tattoo_id": 42,
                         "slot": 0,
                         "x": 0.1,

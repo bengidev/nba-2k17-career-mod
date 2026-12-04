@@ -1673,21 +1673,21 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
           <label class="muted">Tattoo ID <input id="tat-id" type="number" min="1" max="1163" placeholder="1..1163" /></label>
           <label class="muted">Zone
             <select id="tat-zone">
-              <option value="0">Chest</option>
-              <option value="1">Back</option>
-              <option value="2">Left Arm</option>
-              <option value="3">Right Arm</option>
+              <option value="0">Left Arm</option>
+              <option value="1">Right Arm</option>
+              <option value="2">Chest</option>
+              <option value="3">Back</option>
+              <option value="6">Neck</option>
               <option value="4">Left Leg</option>
               <option value="5">Right Leg</option>
-              <option value="6">Head / Neck</option>
             </select>
           </label>
           <label class="muted">Slot (opt) <input id="tat-slot" type="number" min="0" max="99" placeholder="Auto" /></label>
         </div>
         <div class="row" style="margin-bottom: 12px;">
-          <label class="muted">X <input id="tat-x" type="number" step="0.05" placeholder="0.0" /></label>
-          <label class="muted">Y <input id="tat-y" type="number" step="0.05" placeholder="0.0" /></label>
-          <label class="muted">Scale <input id="tat-scale" type="number" step="0.05" placeholder="0.25" /></label>
+          <label class="muted">X <input id="tat-x" type="number" step="0.05" placeholder="Auto" /></label>
+          <label class="muted">Y <input id="tat-y" type="number" step="0.05" placeholder="Auto" /></label>
+          <label class="muted">Scale <input id="tat-scale" type="number" step="0.05" placeholder="Auto" /></label>
           <label class="muted">Rotation <input id="tat-rotation" type="number" step="1" placeholder="0" /></label>
         </div>
         <button class="btn primary" id="btn-tattoo-inject">Inject Tattoo</button>

@@ -358,26 +358,26 @@ _TATTOO_UTF16_RE = re.compile(
 
 
 TATTOO_ZONES: dict[int, str] = {
-    0: "chest",
-    1: "back",
-    2: "left_arm",
-    3: "right_arm",
+    0: "left_arm",
+    1: "right_arm",
+    2: "chest",
+    3: "back",
     4: "left_leg",
     5: "right_leg",
     6: "head_neck",
 }
 
 _TATTOO_ZONE_ALIASES: dict[str, int] = {
-    "chest": 0,
-    "back": 1,
-    "left_arm": 2,
-    "l_arm": 2,
-    "larm": 2,
-    "leftarm": 2,
-    "right_arm": 3,
-    "r_arm": 3,
-    "rarm": 3,
-    "rightarm": 3,
+    "left_arm": 0,
+    "l_arm": 0,
+    "larm": 0,
+    "leftarm": 0,
+    "right_arm": 1,
+    "r_arm": 1,
+    "rarm": 1,
+    "rightarm": 1,
+    "chest": 2,
+    "back": 3,
     "left_leg": 4,
     "l_leg": 4,
     "lleg": 4,
@@ -676,13 +676,13 @@ def resolve_tattoo_id(
 
 
 TATTOO_ZONE_LABELS: dict[int, str] = {
-    0: "Chest",
-    1: "Back",
-    2: "Left Arm",
-    3: "Right Arm",
+    0: "Left Arm",
+    1: "Right Arm",
+    2: "Chest",
+    3: "Back",
     4: "Left Leg",
     5: "Right Leg",
-    6: "Head / Neck",
+    6: "Neck",
 }
 
 

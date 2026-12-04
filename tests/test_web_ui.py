@@ -354,6 +354,7 @@ class TestWebUI(unittest.TestCase):
                         {"tattoo_id": 22, "zone": "chest", "x": 0.2, "y": -0.1, "scale": 0.3, "rotation": 10},
                     )
                     self.assertEqual(code, 200)
+                    self.assertEqual(res["zone"], 2)
                     self.assertEqual(res["count"], 2)
 
                     code, _ = self._request(base_url, "POST", "/api/tattoos/inject", {"tattoo_id": 9999, "zone": "chest"})

@@ -43,6 +43,9 @@ static const uint8_t kNavMenuOfflineGatePatched[5] = { 0xe9, 0x2f, 0x03, 0x00, 0
 #define VA_CREATE_MODE_CLEAR_ACC_M6    0x140705afbULL
 #define VA_CREATE_MODE_CLEAR_ACC_M45   0x140705b2eULL
 #define VA_RUNTIME_ACC_SYNC_MYCOURT_JE 0x140b164baULL
+#define VA_SPAWN_ACC_SKIP_JE             0x140a49850ULL
+#define VA_SYNC_ALL_COURT_ACC_MYCOURT_JE 0x140b163a6ULL
+#define VA_MYCOURT_OFFLINE_UNIFORM_JE    0x140b16a52ULL
 #define VA_ENTER_MYCOURT_CALL_5818B0   0x140bc625aULL
 #define VA_CREATE_MODE_PLAYER          0x1407054b0ULL
 #define VA_APPLY_MODE_CLOTHES_SHOES    0x140712080ULL
@@ -60,6 +63,12 @@ static const uint8_t kCreateModeClearAccM45Orig[5]    = { 0xe8, 0x0d, 0xd6, 0xe6
 static const uint8_t kCreateModeClearAccM45Patched[5] = { 0x90, 0x90, 0x90, 0x90, 0x90 };
 static const uint8_t kRuntimeAccSyncMyCourtOrig[6]    = { 0x0f, 0x84, 0x9a, 0x00, 0x00, 0x00 };
 static const uint8_t kRuntimeAccSyncMyCourtPatched[6] = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kSpawnAccSkipOrig[2]               = { 0x75, 0x10 };
+static const uint8_t kSpawnAccSkipPatched[2]            = { 0x90, 0x90 };
+static const uint8_t kSyncAllCourtAccMyCourtOrig[6]     = { 0x0f, 0x84, 0x88, 0x00, 0x00, 0x00 };
+static const uint8_t kSyncAllCourtAccMyCourtPatched[6]  = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kMyCourtOfflineUniformOrig[2]      = { 0x74, 0x13 };
+static const uint8_t kMyCourtOfflineUniformPatched[2]   = { 0xeb, 0x13 };
 static const uint8_t kEnterMyCourtCallOrig[5]         = { 0xe8, 0x51, 0xb6, 0x9b, 0xff };
 static const uint8_t kCreateModePlayerPrologue[7]     = { 0x48, 0x89, 0x4c, 0x24, 0x08, 0x53, 0x57 };
 static const uint8_t kApplyModeClothesPrologue[8]     = { 0x40, 0x53, 0x41, 0x57, 0x48, 0x83, 0xec, 0x38 };
@@ -75,63 +84,47 @@ static ApplyModeClothesShoesFn g_orig_apply_mode_clothes_shoes = NULL;
 static void *volatile g_last_created_mode_player = NULL;
 static void *volatile g_last_mode_dst_player = NULL;
 
+typedef struct {
+    uint64_t va;
+    const uint8_t *orig;
+    const uint8_t *patched;
+    size_t len;
+    const char *label;
+} AccMyCourtPatchSpec;
+
 static bool sync_acc_mycourt_patches(void) {
+    static const AccMyCourtPatchSpec kPatches[] = {
+        { VA_CREATE_MODE_MASK_138,        kCreateModeMaskOrig,        kCreateModeMaskPatched,        sizeof(kCreateModeMaskOrig),        "CreateModeMask138" },
+        { VA_CREATE_MODE_CLEAR_ACC,       kCreateModeClearAccOrig,    kCreateModeClearAccPatched,    sizeof(kCreateModeClearAccOrig),    "CreateModeClearAcc" },
+        { VA_CREATE_MODE_CLEAR_ACC_M6,    kCreateModeClearAccM6Orig,  kCreateModeClearAccM6Patched,  sizeof(kCreateModeClearAccM6Orig),  "CreateModeClearAccM6" },
+        { VA_CREATE_MODE_CLEAR_ACC_M45,   kCreateModeClearAccM45Orig, kCreateModeClearAccM45Patched, sizeof(kCreateModeClearAccM45Orig), "CreateModeClearAccM45" },
+        { VA_RUNTIME_ACC_SYNC_MYCOURT_JE, kRuntimeAccSyncMyCourtOrig, kRuntimeAccSyncMyCourtPatched, sizeof(kRuntimeAccSyncMyCourtOrig), "RuntimeAccSyncMyCourt" },
+        { VA_SPAWN_ACC_SKIP_JE,             kSpawnAccSkipOrig,          kSpawnAccSkipPatched,          sizeof(kSpawnAccSkipOrig),          "SpawnAccSkip" },
+        { VA_SYNC_ALL_COURT_ACC_MYCOURT_JE, kSyncAllCourtAccMyCourtOrig,kSyncAllCourtAccMyCourtPatched,sizeof(kSyncAllCourtAccMyCourtOrig),"SyncAllCourtAccMyCourt" },
+        { VA_MYCOURT_OFFLINE_UNIFORM_JE,    kMyCourtOfflineUniformOrig, kMyCourtOfflineUniformPatched, sizeof(kMyCourtOfflineUniformOrig), "MyCourtOfflineUniform" },
+    };
+    const size_t count = sizeof(kPatches) / sizeof(kPatches[0]);
+
     if (g_acc_unlocked) {
-        if (mem_patch_apply(game_va(VA_CREATE_MODE_MASK_138),
-                            kCreateModeMaskOrig, kCreateModeMaskPatched,
-                            sizeof(kCreateModeMaskOrig), "CreateModeMask138") != 0) {
-            return false;
-        }
-        if (mem_patch_apply(game_va(VA_CREATE_MODE_CLEAR_ACC),
-                            kCreateModeClearAccOrig, kCreateModeClearAccPatched,
-                            sizeof(kCreateModeClearAccOrig), "CreateModeClearAcc") != 0) {
-            return false;
-        }
-        if (mem_patch_apply(game_va(VA_CREATE_MODE_CLEAR_ACC_M6),
-                            kCreateModeClearAccM6Orig, kCreateModeClearAccM6Patched,
-                            sizeof(kCreateModeClearAccM6Orig), "CreateModeClearAccM6") != 0) {
-            return false;
-        }
-        if (mem_patch_apply(game_va(VA_CREATE_MODE_CLEAR_ACC_M45),
-                            kCreateModeClearAccM45Orig, kCreateModeClearAccM45Patched,
-                            sizeof(kCreateModeClearAccM45Orig), "CreateModeClearAccM45") != 0) {
-            return false;
-        }
-        if (mem_patch_apply(game_va(VA_RUNTIME_ACC_SYNC_MYCOURT_JE),
-                            kRuntimeAccSyncMyCourtOrig, kRuntimeAccSyncMyCourtPatched,
-                            sizeof(kRuntimeAccSyncMyCourtOrig), "RuntimeAccSyncMyCourt") != 0) {
-            return false;
+        for (size_t i = 0; i < count; i++) {
+            if (mem_patch_apply(game_va(kPatches[i].va), kPatches[i].orig,
+                                kPatches[i].patched, kPatches[i].len,
+                                kPatches[i].label) != 0) {
+                return false;
+            }
         }
         return true;
-    } else {
-        bool ok = true;
-        if (mem_patch_revert(game_va(VA_CREATE_MODE_MASK_138),
-                             kCreateModeMaskOrig, kCreateModeMaskPatched,
-                             sizeof(kCreateModeMaskOrig), "CreateModeMask138") != 0) {
-            ok = false;
-        }
-        if (mem_patch_revert(game_va(VA_CREATE_MODE_CLEAR_ACC),
-                             kCreateModeClearAccOrig, kCreateModeClearAccPatched,
-                             sizeof(kCreateModeClearAccOrig), "CreateModeClearAcc") != 0) {
-            ok = false;
-        }
-        if (mem_patch_revert(game_va(VA_CREATE_MODE_CLEAR_ACC_M6),
-                             kCreateModeClearAccM6Orig, kCreateModeClearAccM6Patched,
-                             sizeof(kCreateModeClearAccM6Orig), "CreateModeClearAccM6") != 0) {
-            ok = false;
-        }
-        if (mem_patch_revert(game_va(VA_CREATE_MODE_CLEAR_ACC_M45),
-                             kCreateModeClearAccM45Orig, kCreateModeClearAccM45Patched,
-                             sizeof(kCreateModeClearAccM45Orig), "CreateModeClearAccM45") != 0) {
-            ok = false;
-        }
-        if (mem_patch_revert(game_va(VA_RUNTIME_ACC_SYNC_MYCOURT_JE),
-                             kRuntimeAccSyncMyCourtOrig, kRuntimeAccSyncMyCourtPatched,
-                             sizeof(kRuntimeAccSyncMyCourtOrig), "RuntimeAccSyncMyCourt") != 0) {
-            ok = false;
-        }
-        return ok;
     }
+
+    bool ok = true;
+    for (size_t i = 0; i < count; i++) {
+        if (mem_patch_revert(game_va(kPatches[i].va), kPatches[i].orig,
+                             kPatches[i].patched, kPatches[i].len,
+                             kPatches[i].label) != 0) {
+            ok = false;
+        }
+    }
+    return ok;
 }
 
 static bool sync_validate_clothes_patch(void) {

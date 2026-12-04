@@ -147,8 +147,8 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
         ],
         "shoe": {"shoe_id": 226, "name": "Kobe XI"},
         "tattoos": (
-            {"zone": "right_arm", "tattoo_id": 6, "x": 0.0, "y": -0.05, "scale": 0.30, "rotation": 0.0},
-            {"zone": "right_arm", "tattoo_id": 106, "x": 0.0, "y": 0.14, "scale": 0.26, "rotation": 0.0},
+            {"zone": "right_arm", "tattoo_id": 6, "x": 0.13, "y": -0.27, "scale": 0.36, "rotation": 0.0},
+            {"zone": "right_arm", "tattoo_id": 106, "x": 0.13, "y": -0.12, "scale": 0.30, "rotation": 0.0},
         ),
         "animations": _base_animations({
             "shot_timing": 1,
@@ -323,8 +323,8 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
         "tattoos": (
             {"zone": "chest", "tattoo_id": 75, "x": 0.0, "y": 0.04, "scale": 0.30, "rotation": 0.0},
             {"zone": "back", "tattoo_id": 74, "x": 0.0, "y": 0.08, "scale": 0.34, "rotation": 0.0},
-            {"zone": "left_arm", "tattoo_id": 16, "x": 0.0, "y": 0.0, "scale": 0.30, "rotation": 0.0},
-            {"zone": "right_arm", "tattoo_id": 16, "x": 0.0, "y": 0.0, "scale": 0.30, "rotation": 0.0},
+            {"zone": "left_arm", "tattoo_id": 16, "x": 0.21, "y": -0.27, "scale": 0.36, "rotation": 0.0},
+            {"zone": "right_arm", "tattoo_id": 16, "x": 0.13, "y": -0.27, "scale": 0.36, "rotation": 0.0},
         ),
         "animations": _base_animations({
             "shot_timing": 0,
@@ -506,8 +506,8 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
         ],
         "shoe": {"shoe_id": 221, "name": "Kyrie 2"},
         "tattoos": (
-            {"zone": "left_arm", "tattoo_id": 14, "x": 0.0, "y": 0.0, "scale": 0.28, "rotation": 0.0},
-            {"zone": "right_arm", "tattoo_id": 92, "x": 0.0, "y": 0.05, "scale": 0.26, "rotation": 0.0},
+            {"zone": "left_arm", "tattoo_id": 14, "x": 0.21, "y": -0.27, "scale": 0.34, "rotation": 0.0},
+            {"zone": "right_arm", "tattoo_id": 92, "x": 0.13, "y": -0.27, "scale": 0.32, "rotation": 0.0},
         ),
         "animations": _base_animations({
             "shot_timing": 1,
@@ -858,8 +858,8 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
         ],
         "shoe": {"shoe_id": 3006, "name": "Shaq Attaq IV"},
         "tattoos": (
-            {"zone": "left_arm", "tattoo_id": 86, "x": 0.0, "y": 0.12, "scale": 0.28, "rotation": 0.0},
-            {"zone": "right_arm", "tattoo_id": 160, "x": 0.0, "y": 0.10, "scale": 0.26, "rotation": 0.0},
+            {"zone": "left_arm", "tattoo_id": 86, "x": 0.21, "y": -0.27, "scale": 0.36, "rotation": 0.0},
+            {"zone": "right_arm", "tattoo_id": 160, "x": 0.13, "y": -0.27, "scale": 0.32, "rotation": 0.0},
         ),
         "animations": _base_animations({
             "shot_timing": 3,

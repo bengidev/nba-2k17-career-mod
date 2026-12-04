@@ -115,19 +115,19 @@ class TestCatalogAndCli(unittest.TestCase):
                 self.assertNotIn("LeBron James", out)
 
     def test_animation_slots_match_c_table_and_validation(self):
-        self.assertEqual(len(ANIMATION_SLOTS), 70)
+        self.assertEqual(len(ANIMATION_SLOTS), 79)
         self.assertEqual(
             ANIMATION_CATEGORIES,
             ("jumpshot", "freethrow", "dribble", "post", "layup", "dunk", "intro", "park_dunk", "park", "celebration"),
         )
-        self.assertEqual(len(list_animation_slots()), 70)
+        self.assertEqual(len(list_animation_slots()), 79)
         self.assertEqual(len(list_animation_slots("jumpshot")), 4)
         self.assertEqual(len(list_animation_slots("freethrow")), 1)
         self.assertEqual(len(list_animation_slots("dribble")), 13)
         self.assertEqual(len(list_animation_slots("post")), 5)
         self.assertEqual(len(list_animation_slots("layup")), 1)
-        self.assertEqual(len(list_animation_slots("dunk")), 15)
-        self.assertEqual(len(list_animation_slots("park_dunk")), 7)
+        self.assertEqual(len(list_animation_slots("dunk")), 21)
+        self.assertEqual(len(list_animation_slots("park_dunk")), 10)
         self.assertEqual(len(list_animation_slots("intro")), 5)
         self.assertEqual(len(list_animation_slots("park")), 15)
         self.assertEqual(len(list_animation_slots("celebration")), 4)
@@ -158,7 +158,16 @@ class TestCatalogAndCli(unittest.TestCase):
             "post_protect_jumper": 2,
             "layup": 21,
             **{f"dunk_{i}": 92 for i in range(1, 16)},
+            "contact_dunk_1": 1,
+            "contact_dunk_2": 1,
+            "contact_dunk_3": 1,
+            "contact_dunk_bigman": 1,
+            "alley_oop_pro": 1,
+            "alley_oop_elite": 1,
             **{f"park_dunk_{i}": 92 for i in range(1, 8)},
+            "park_alley_oop_1": 1,
+            "park_alley_oop_2": 1,
+            "park_alley_oop_3": 1,
             "pregame_intro_1": 81,
             "pregame_intro_2": 81,
             "jumpball_stand": 30,
@@ -1259,6 +1268,32 @@ class TestCatalogAndCli(unittest.TestCase):
                 self.assertEqual(rc_anim_on, 0)
                 self.assertTrue(real_client.load_config()["unlock_animations"])
                 mock_ipc.send_command.assert_called_once_with("anim_unlock", {"enable": True})
+
+                # Offline `animations park-in-nba on`
+                mock_ipc.send_command.reset_mock()
+                mock_ipc.read_status.return_value = None
+                with patch("sys.stdout", io.StringIO()):
+                    rc_park_on = nba2k17_mod.main(
+                        ["animations", "park-in-nba", "on", "--ipc-dir", str(ipc_dir)]
+                    )
+                self.assertEqual(rc_park_on, 0)
+                self.assertTrue(real_client.load_config()["enable_park_anims_in_nba"])
+                mock_ipc.send_command.assert_not_called()
+
+                # Active game -> sends park_anims_in_nba IPC
+                mock_ipc.read_status.return_value = {"active": True, "state": "career_loaded"}
+                mock_ipc.send_command.return_value = {
+                    "ok": True,
+                    "cmd": "park_anims_in_nba",
+                    "enabled": False,
+                }
+                with patch("sys.stdout", io.StringIO()):
+                    rc_park_off = nba2k17_mod.main(
+                        ["animations", "park-in-nba", "off", "--ipc-dir", str(ipc_dir)]
+                    )
+                self.assertEqual(rc_park_off, 0)
+                self.assertFalse(real_client.load_config()["enable_park_anims_in_nba"])
+                mock_ipc.send_command.assert_called_once_with("park_anims_in_nba", {"enable": False})
 
             # `ui --help`
             help_out = io.StringIO()

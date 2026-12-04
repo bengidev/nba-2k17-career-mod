@@ -68,6 +68,7 @@ UNLOCK_FEATURE_MAP: dict[str, tuple[str, str]] = {
     "tattoos": ("unlock_tattoos_menu", "tattoo_unlock"),
     "menus": ("unlock_career_menus", "menus_unlock"),
     "animations": ("unlock_animations", "anim_unlock"),
+    "park_anims_in_nba": ("enable_park_anims_in_nba", "park_anims_in_nba"),
 }
 
 
@@ -1536,6 +1537,13 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
           </div>
           <label class="switch"><input type="checkbox" data-unlock="animations" /><span class="slider"></span></label>
         </div>
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-title">MyCourt / Park Animations in NBA Games (Experimental)</div>
+            <div class="toggle-desc">Enable Jumpshot Landings, Park Dunks (park_dunk_1..7 with 100x weight), Park anim bank, and Park jog in NBA matches (`enable_park_anims_in_nba`)</div>
+          </div>
+          <label class="switch"><input type="checkbox" data-unlock="park_anims_in_nba" /><span class="slider"></span></label>
+        </div>
       </div>
 
       <div class="card">
@@ -1556,7 +1564,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <div class="between">
         <div>
           <h2>NBA Superstar Preset Packs (1-Click Build)</h2>
-          <div class="muted">Apply full animations (70 slots), signature gear/colors, flagship shoes, and optional tattoos in one click. Remember to save MyCAREER in-game afterward.</div>
+          <div class="muted">Apply full animations (79 slots), signature gear/colors, flagship shoes, and optional tattoos in one click. Remember to save MyCAREER in-game afterward.</div>
         </div>
         <div class="row" style="gap: 14px;">
           <label class="row" style="font-size: 12px; color: var(--muted); cursor: pointer;">
@@ -1848,6 +1856,7 @@ async function loadStatus() {
       tattoos: 'unlock_tattoos_menu',
       menus: 'unlock_career_menus',
       animations: 'unlock_animations',
+      park_anims_in_nba: 'enable_park_anims_in_nba',
     };
     document.querySelectorAll('input[data-unlock]').forEach(cb => {
       const key = map[cb.dataset.unlock];

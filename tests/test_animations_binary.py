@@ -3,6 +3,8 @@ import struct
 import unittest
 from pathlib import Path
 
+import patch_nba2k17_offline_currency as currency_patch
+
 ROOT = Path(__file__).resolve().parent.parent
 EXE_BAK = ROOT / "NBA 2K17" / "NBA2K17.exe.bak"
 ANIM_C = ROOT / "mod_src" / "mod_animations.c"
@@ -24,7 +26,7 @@ def _parse_pe_sections(data: bytes):
 
 
 class TestAnimationsBinary(unittest.TestCase):
-    def test_all_68_getter_setter_vas_are_valid_non_padding_text(self):
+    def test_all_79_slots_and_68_getter_setter_vas_are_valid_non_padding_text(self):
         self.assertTrue(EXE_BAK.exists(), f"Missing {EXE_BAK}")
         self.assertTrue(ANIM_C.exists(), f"Missing {ANIM_C}")
 
@@ -33,7 +35,7 @@ class TestAnimationsBinary(unittest.TestCase):
             r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*(0x[0-9a-fA-F]+|0)ULL\s*,\s*(0x[0-9a-fA-F]+|0)ULL\s*,\s*(?:0x[0-9a-fA-F]+|0)u\s*\}'
         )
         entries = pattern.findall(c_src)
-        self.assertEqual(len(entries), 70, f"Expected 70 animation slots, found {len(entries)}")
+        self.assertEqual(len(entries), 79, f"Expected 79 animation slots, found {len(entries)}")
 
         getter_vas = [int(e[3], 16) if e[3].startswith("0x") else 0 for e in entries]
         setter_vas = [int(e[4], 16) if e[4].startswith("0x") else 0 for e in entries]
@@ -41,6 +43,18 @@ class TestAnimationsBinary(unittest.TestCase):
         nonzero_setters = [v for v in setter_vas if v != 0]
         self.assertEqual(len(set(nonzero_getters)), 68, "Expected 68 unique non-zero getter VAs")
         self.assertEqual(len(set(nonzero_setters)), 68, "Expected 68 unique non-zero setter VAs")
+
+        bitmask_slots = (
+            "contact_dunk_1",
+            "contact_dunk_2",
+            "contact_dunk_3",
+            "contact_dunk_bigman",
+            "alley_oop_pro",
+            "alley_oop_elite",
+            "park_alley_oop_1",
+            "park_alley_oop_2",
+            "park_alley_oop_3",
+        )
 
         exe_data = EXE_BAK.read_bytes()
         image_base, sections = _parse_pe_sections(exe_data)
@@ -52,7 +66,7 @@ class TestAnimationsBinary(unittest.TestCase):
             for kind, va_hex in (("getter", getter_hex), ("setter", setter_hex)):
                 va = int(va_hex, 16) if va_hex.startswith("0x") else 0
                 if va == 0:
-                    self.assertIn(name, ("rhythm_dribble", "jumpshot_landing"))
+                    self.assertIn(name, ("rhythm_dribble", "jumpshot_landing", *bitmask_slots))
                     continue
                 rva = va - image_base
                 self.assertGreaterEqual(rva, t_rva, f"{name} {kind} {va_hex} below .text")
@@ -121,16 +135,88 @@ class TestAnimationsBinary(unittest.TestCase):
             r'\{\s*"([^"]+)"\s*,\s*"[^"]+"\s*,\s*\d+\s*,\s*(?:0x[0-9a-fA-F]+|0)ULL\s*,\s*(?:0x[0-9a-fA-F]+|0)ULL\s*,\s*(0x[0-9a-fA-F]+|0)u\s*\}'
         )
         entries = pattern.findall(c_src)
-        self.assertEqual(len(entries), 70)
+        self.assertEqual(len(entries), 79)
+        zero_career_slots = (
+            "best_hand",
+            "best_dunk_hand",
+            "contact_dunk_1",
+            "contact_dunk_2",
+            "contact_dunk_3",
+            "contact_dunk_bigman",
+            "alley_oop_pro",
+            "alley_oop_elite",
+            "park_alley_oop_1",
+            "park_alley_oop_2",
+            "park_alley_oop_3",
+        )
         for name, off_str in entries:
             off_val = int(off_str, 16) if off_str.startswith("0x") else int(off_str, 10)
             if off_val == 0:
-                self.assertIn(name, ("best_hand", "best_dunk_hand"))
+                self.assertIn(name, zero_career_slots)
                 continue
             self.assertIn(
                 struct.pack("<I", off_val),
                 sync_slice,
                 f"CareerData offset {off_str} for {name} not found in 0x140bc33ce..0x140bc39f0",
+            )
+
+    def test_park_in_nba_patch_sites_and_blacktop_helpers_match_binary(self):
+        c_src = ANIM_C.read_text(encoding="utf-8")
+        exe_data = EXE_BAK.read_bytes()
+        image_base, sections = _parse_pe_sections(exe_data)
+        text_secs = [s for s in sections if s[0] == ".text"]
+        _, t_rva, _, t_raw, _ = text_secs[0]
+
+        patch_specs = (
+            ("VA_PARK_DUNK_REPERTOIRE_GATE", 0x14061F2DC, "kParkDunkGateOrig", "0f 84 cb 00 00 00"),
+            ("VA_JUMPSHOT_LANDING_GATE", 0x140F792F1, "kJumpshotGateOrig", "74 3d"),
+            ("VA_PARK_ANIM_BANK_LOADER_GATE", 0x141176866, "kParkBankGateOrig", "74 0a"),
+            ("VA_PARK_AMBIENT_JOG_GATE_1", 0x1410D5056, "kParkJog1Orig", "0f 44 c7"),
+            ("VA_PARK_AMBIENT_JOG_GATE_2", 0x1410D53F8, "kParkJog2Orig", "0f 44 ee"),
+        )
+        for va_name, expected_va, orig_arr, expected_hex in patch_specs:
+            m_va = re.search(rf"#define\s+{va_name}\s+0x([0-9a-fA-F]+)ULL", c_src)
+            self.assertIsNotNone(m_va, f"Missing {va_name}")
+            va = int(m_va.group(1), 16)
+            self.assertEqual(va, expected_va, f"{va_name} VA mismatch")
+
+            m_bytes = re.search(rf"{orig_arr}\[\d+\]\s*=\s*\{{([^}}]+)\}}", c_src)
+            self.assertIsNotNone(m_bytes, f"Missing {orig_arr}")
+            orig = bytes(int(x.strip(), 16) for x in m_bytes.group(1).split(","))
+            self.assertEqual(orig, bytes.fromhex(expected_hex), f"{orig_arr} mismatch")
+
+            off = t_raw + ((va - image_base) - t_rva)
+            self.assertEqual(
+                exe_data[off : off + len(orig)],
+                orig,
+                f"{va_name} bytes mismatch in NBA2K17.exe.bak",
+            )
+
+            p_start = va
+            p_end = va + len(orig)
+            for entry in currency_patch.PATCHES:
+                c_start = entry.va
+                c_end = entry.va + len(entry.orig_bytes)
+                self.assertFalse(
+                    max(p_start, c_start) < min(p_end, c_end),
+                    f"{va_name} [0x{p_start:x}, 0x{p_end:x}) overlaps "
+                    f"{entry.name} [0x{c_start:x}, 0x{c_end:x})",
+                )
+
+        # Verify BLACKTOPDATA+0x3c (Contact Dunks) and +0x40 (Alley-Oop) helpers in binary
+        blacktop_helpers = (
+            ("IsContactDunkPackageEquipped", 0x140548870, "48 83 ec 48 8d 42 a8 4c 8b c1 83 f8 03 76 5e 33"),
+            ("SetContactDunkWrapper", 0x140579E40, "48 8b 89 c8 00 00 00 48 85 c9 0f 85 60 06 01 00"),
+            ("ReadBlacktopAlleyOopMask", 0x1405755C0, "48 8b 81 c8 00 00 00 48 85 c0 75 02 f3 c3 85 d2"),
+            ("WriteBlacktopAlleyOopMask", 0x140579C20, "4c 8b 89 c8 00 00 00 4d 85 c9 74 19 8b ca b8 01"),
+        )
+        for label, va, expected_hex in blacktop_helpers:
+            prefix = bytes.fromhex(expected_hex)
+            off = t_raw + ((va - image_base) - t_rva)
+            self.assertEqual(
+                exe_data[off : off + len(prefix)],
+                prefix,
+                f"{label} prologue mismatch at {hex(va)}",
             )
 
 

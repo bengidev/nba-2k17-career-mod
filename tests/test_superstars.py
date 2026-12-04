@@ -37,7 +37,7 @@ class TestSuperstars(unittest.TestCase):
         for pack_id, expected_name in expected_releases.items():
             pack = get_superstar_pack(pack_id)
             anims = pack["animations"]
-            self.assertEqual(len(anims), 70)
+            self.assertEqual(len(anims), 79)
             rel_id = anims["shot_release"]
             self.assertEqual(opts["shot_release"][rel_id], expected_name)
             for key, val in anims.items():
@@ -51,10 +51,16 @@ class TestSuperstars(unittest.TestCase):
             self.assertIn(anims["flashy_pass_1"], opts["flashy_pass_1"])
             self.assertIn(anims["postgame_celeb_1"], opts["postgame_celeb_1"])
 
+        mj = get_superstar_pack("michael_jordan")
+        self.assertEqual(mj["animations"]["contact_dunk_1"], 1)
+        self.assertEqual(mj["animations"]["contact_dunk_2"], 1)
+        self.assertEqual(mj["animations"]["contact_dunk_3"], 1)
+
         shaq = get_superstar_pack("shaquille_oneal")
         self.assertGreater(shaq["animations"]["rhythm_dribble"], 0)
         self.assertGreater(shaq["animations"]["post_hook"], 0)
         self.assertGreater(shaq["animations"]["park_dunk_1"], 0)
+        self.assertEqual(shaq["animations"]["contact_dunk_bigman"], 1)
         self.assertEqual(opts["dunk_1"][92], "None")
 
         with self.assertRaises(ValueError):

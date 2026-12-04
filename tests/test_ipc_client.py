@@ -97,6 +97,7 @@ class TestIPCClient(unittest.TestCase):
                     "unlock_tattoos_menu": True,
                     "unlock_career_menus": True,
                     "unlock_animations": True,
+                    "enable_park_anims_in_nba": False,
                 },
             )
 

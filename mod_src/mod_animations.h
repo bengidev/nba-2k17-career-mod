@@ -15,14 +15,19 @@ typedef struct {
 } AnimSlotDef;
 
 /*
- * Apply startup animation ownership unlock patch (IsAnimationOwned at 0x140bf69a0).
+ * Apply startup animation ownership unlock & Park-in-NBA patches.
  */
-void anim_apply_startup_patch(bool unlock_animations);
+void anim_apply_startup_patch(bool unlock_animations, bool enable_park_anims_in_nba);
 
 /*
  * Enable or disable runtime animation ownership unlock patch.
  */
 bool anim_set_unlock(bool enable);
+
+/*
+ * Enable or disable runtime MyCourt/Park animations in NBA matches patch.
+ */
+bool anim_set_park_in_nba(bool enable);
 
 /*
  * Return the static table of animation & dunk package slots and its count.

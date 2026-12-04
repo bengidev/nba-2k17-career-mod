@@ -151,7 +151,7 @@ static void apply_startup_patches(const ModConfig *cfg) {
     acc_shoes_apply_offline_save_patch();
     tattoo_apply_startup_patches(cfg->unlock_tattoos_menu);
     career_menus_apply_startup_patch(cfg->unlock_career_menus);
-    anim_apply_startup_patch(cfg->unlock_animations);
+    anim_apply_startup_patch(cfg->unlock_animations, cfg->enable_park_anims_in_nba);
     tattoo_install_hooks();
     acc_shoes_install_mycourt_hook();
 
@@ -166,12 +166,13 @@ static void apply_startup_patches(const ModConfig *cfg) {
                   (void **)&g_orig_PeekMessageA,
                   "IAT_PeekMessageA");
 
-    mod_ipc_log("[startup] Config loaded: accessory=%d shoe=%d tattoos=%d career_menus=%d animations=%d",
+    mod_ipc_log("[startup] Config loaded: accessory=%d shoe=%d tattoos=%d career_menus=%d animations=%d park_in_nba=%d",
                 cfg->bypass_accessory_restrictions ? 1 : 0,
                 cfg->bypass_shoe_restrictions ? 1 : 0,
                 cfg->unlock_tattoos_menu ? 1 : 0,
                 cfg->unlock_career_menus ? 1 : 0,
-                cfg->unlock_animations ? 1 : 0);
+                cfg->unlock_animations ? 1 : 0,
+                cfg->enable_park_anims_in_nba ? 1 : 0);
 }
 
 static DWORD WINAPI ipc_worker_proc(LPVOID param) {

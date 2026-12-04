@@ -15,6 +15,7 @@ DEFAULT_CONFIG: dict[str, bool] = {
     "unlock_tattoos_menu": True,
     "unlock_career_menus": True,
     "unlock_animations": True,
+    "enable_park_anims_in_nba": False,
 }
 
 DEFAULT_POLL_INTERVAL_SEC = 0.05

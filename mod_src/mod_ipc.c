@@ -314,6 +314,7 @@ void mod_ipc_load_or_create_config(ModConfig *out_cfg) {
     out_cfg->unlock_tattoos_menu = true;
     out_cfg->unlock_career_menus = true;
     out_cfg->unlock_animations = true;
+    out_cfg->enable_park_anims_in_nba = false;
 
     char *data = read_entire_file(g_config_path, NULL);
     if (!data) {
@@ -323,7 +324,8 @@ void mod_ipc_load_or_create_config(ModConfig *out_cfg) {
             "  \"bypass_shoe_restrictions\": true,\n"
             "  \"unlock_tattoos_menu\": true,\n"
             "  \"unlock_career_menus\": true,\n"
-            "  \"unlock_animations\": true\n"
+            "  \"unlock_animations\": true,\n"
+            "  \"enable_park_anims_in_nba\": false\n"
             "}\n";
         char tmp_cfg[IPC_PATH_MAX + 16];
         int pn = snprintf(tmp_cfg, sizeof(tmp_cfg), "%s.tmp", g_config_path);
@@ -348,6 +350,8 @@ void mod_ipc_load_or_create_config(ModConfig *out_cfg) {
                         &out_cfg->unlock_career_menus);
     (void)json_get_bool(data, "unlock_animations",
                         &out_cfg->unlock_animations);
+    (void)json_get_bool(data, "enable_park_anims_in_nba",
+                        &out_cfg->enable_park_anims_in_nba);
     free(data);
 }
 
@@ -367,7 +371,8 @@ void mod_ipc_write_status(bool active, const ModConfig *cfg) {
              "  \"bypass_shoe_restrictions\": %s,\n"
              "  \"unlock_tattoos_menu\": %s,\n"
              "  \"unlock_career_menus\": %s,\n"
-             "  \"unlock_animations\": %s\n"
+             "  \"unlock_animations\": %s,\n"
+             "  \"enable_park_anims_in_nba\": %s\n"
              "}\n",
              active ? "true" : "false",
              (unsigned long)GetCurrentProcessId(),
@@ -378,7 +383,8 @@ void mod_ipc_write_status(bool active, const ModConfig *cfg) {
              cfg->bypass_shoe_restrictions ? "true" : "false",
              cfg->unlock_tattoos_menu ? "true" : "false",
              cfg->unlock_career_menus ? "true" : "false",
-             cfg->unlock_animations ? "true" : "false");
+             cfg->unlock_animations ? "true" : "false",
+             cfg->enable_park_anims_in_nba ? "true" : "false");
     if (!write_file_atomic(g_status_tmp_path, g_status_path, buf)) {
         mod_ipc_log("[mod_ipc] Failed to write status.json");
     }
@@ -405,13 +411,15 @@ static bool write_config_file(const ModConfig *cfg) {
              "  \"bypass_shoe_restrictions\": %s,\n"
              "  \"unlock_tattoos_menu\": %s,\n"
              "  \"unlock_career_menus\": %s,\n"
-             "  \"unlock_animations\": %s\n"
+             "  \"unlock_animations\": %s,\n"
+             "  \"enable_park_anims_in_nba\": %s\n"
              "}\n",
              cfg->bypass_accessory_restrictions ? "true" : "false",
              cfg->bypass_shoe_restrictions ? "true" : "false",
              cfg->unlock_tattoos_menu ? "true" : "false",
              cfg->unlock_career_menus ? "true" : "false",
-             cfg->unlock_animations ? "true" : "false");
+             cfg->unlock_animations ? "true" : "false",
+             cfg->enable_park_anims_in_nba ? "true" : "false");
     char tmp_cfg[IPC_PATH_MAX + 16];
     int pn = snprintf(tmp_cfg, sizeof(tmp_cfg), "%s.tmp", g_config_path);
     if (pn < 0 || (size_t)pn >= sizeof(tmp_cfg)) {
@@ -450,6 +458,7 @@ typedef enum {
     UNLOCK_TARGET_TATTOOS,
     UNLOCK_TARGET_CAREER_MENUS,
     UNLOCK_TARGET_ANIMATIONS,
+    UNLOCK_TARGET_PARK_ANIMS_IN_NBA,
 } UnlockTarget;
 
 static void handle_unlock_toggle(char *resp, size_t resp_sz,
@@ -485,6 +494,9 @@ static void handle_unlock_toggle(char *resp, size_t resp_sz,
         break;
     case UNLOCK_TARGET_ANIMATIONS:
         cfg.unlock_animations = enable;
+        break;
+    case UNLOCK_TARGET_PARK_ANIMS_IN_NBA:
+        cfg.enable_park_anims_in_nba = enable;
         break;
     }
     if (!write_config_file(&cfg)) {
@@ -652,6 +664,9 @@ void mod_ipc_poll_once(void) {
     } else if (has_cmd && strcmp(cmd, "anim_unlock") == 0) {
         handle_unlock_toggle(resp, sizeof(resp), esc_req_id, esc_cmd,
                              has_enable, enable, anim_set_unlock, UNLOCK_TARGET_ANIMATIONS);
+    } else if (has_cmd && strcmp(cmd, "park_anims_in_nba") == 0) {
+        handle_unlock_toggle(resp, sizeof(resp), esc_req_id, esc_cmd,
+                             has_enable, enable, anim_set_park_in_nba, UNLOCK_TARGET_PARK_ANIMS_IN_NBA);
     } else if (has_cmd && strcmp(cmd, "shoe_catalog_refresh") == 0) {
         if (game_api_get_myplayer() == NULL) {
             snprintf(resp, sizeof(resp),

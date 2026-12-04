@@ -15,6 +15,7 @@ typedef struct {
     bool unlock_tattoos_menu;
     bool unlock_career_menus;
     bool unlock_animations;
+    bool enable_park_anims_in_nba;
 } ModConfig;
 
 /*

@@ -152,7 +152,7 @@ class TestWebUI(unittest.TestCase):
                         sent_commands.append((cmd, payload))
                         if cmd in timeout_cmds:
                             raise TimeoutError(f"Timed out waiting for {cmd}")
-                        if cmd in {"acc_unlock", "shoe_unlock", "tattoo_unlock", "menus_unlock", "anim_unlock"}:
+                        if cmd in {"acc_unlock", "shoe_unlock", "tattoo_unlock", "menus_unlock", "anim_unlock", "park_anims_in_nba"}:
                             return {"ok": True, "cmd": cmd, "enabled": payload["enable"]}
                         if cmd in {"catalog_refresh", "shoe_catalog_refresh", "tattoo_catalog_refresh", "roster"}:
                             return {"ok": True, "cmd": cmd}
@@ -168,7 +168,7 @@ class TestWebUI(unittest.TestCase):
                             anim_values[payload["slot"]] = payload["value"]
                             return {"ok": True, "slot": payload["slot"], "value": payload["value"]}
                         if cmd == "anim_copy":
-                            return {"ok": True, "copied": 70}
+                            return {"ok": True, "copied": 79}
                         if cmd == "acc_get":
                             return {"ok": True, "accessories": dict(acc_values), "colors": dict(color_values)}
                         if cmd == "acc_set":
@@ -226,6 +226,7 @@ class TestWebUI(unittest.TestCase):
                     self.assertIn("Overview &amp; Unlocks", html)
                     self.assertIn("Animations &amp; Presets", html)
                     self.assertIn("Tattoos", html)
+                    self.assertIn('data-unlock="park_anims_in_nba"', html)
 
                     # GET /api/status (offline)
                     code, st = self._request(base_url, "GET", "/api/status")
@@ -234,14 +235,16 @@ class TestWebUI(unittest.TestCase):
                     self.assertFalse(st["active"])
                     self.assertTrue(st["config"]["unlock_career_menus"])
                     self.assertTrue(st["config"]["unlock_animations"])
+                    self.assertFalse(st["config"]["enable_park_anims_in_nba"])
 
-                    # POST /api/unlock offline (all 5 features)
+                    # POST /api/unlock offline (all 6 features)
                     for feature, cfg_key in (
                         ("accessories", "bypass_accessory_restrictions"),
                         ("shoes", "bypass_shoe_restrictions"),
                         ("tattoos", "unlock_tattoos_menu"),
                         ("menus", "unlock_career_menus"),
                         ("animations", "unlock_animations"),
+                        ("park_anims_in_nba", "enable_park_anims_in_nba"),
                     ):
                         code, res = self._request(base_url, "POST", "/api/unlock", {"feature": feature, "enable": False})
                         self.assertEqual(code, 200)
@@ -256,7 +259,7 @@ class TestWebUI(unittest.TestCase):
                     code, err = self._request(base_url, "POST", "/api/unlock", {"feature": "menus", "enable": "yes"})
                     self.assertEqual(code, 400)
 
-                    # Active game -> POST /api/unlock sends IPC for all 4 features including menus
+                    # Active game -> POST /api/unlock sends IPC for all 6 features
                     status_state["value"] = {"active": True, "state": "career_loaded", "myplayer_loaded": True, "player_count": 2}
                     for feature, expected_cmd in (
                         ("accessories", "acc_unlock"),
@@ -264,6 +267,7 @@ class TestWebUI(unittest.TestCase):
                         ("tattoos", "tattoo_unlock"),
                         ("menus", "menus_unlock"),
                         ("animations", "anim_unlock"),
+                        ("park_anims_in_nba", "park_anims_in_nba"),
                     ):
                         code, res = self._request(base_url, "POST", "/api/unlock", {"feature": feature, "enable": True})
                         self.assertEqual(code, 200)
@@ -293,7 +297,7 @@ class TestWebUI(unittest.TestCase):
                     # POST /api/animations/copy
                     code, res = self._request(base_url, "POST", "/api/animations/copy", {"from_index": 0})
                     self.assertEqual(code, 200)
-                    self.assertEqual(res["copied"], 70)
+                    self.assertEqual(res["copied"], 79)
 
                     # Presets: save -> list -> apply
                     code, res = self._request(base_url, "POST", "/api/presets/save", {"name": "curry_test"})
@@ -452,7 +456,7 @@ class TestWebUI(unittest.TestCase):
                         {"id": "michael_jordan", "include_tattoos": True},
                     )
                     self.assertEqual(code, 200)
-                    self.assertEqual(apply_full["applied_animations"], 70)
+                    self.assertEqual(apply_full["applied_animations"], 79)
                     self.assertGreater(apply_full["applied_accessories"], 0)
                     self.assertEqual(apply_full["applied_shoes"], 2)
                     self.assertEqual(apply_full["applied_tattoos"], 0)
@@ -466,7 +470,7 @@ class TestWebUI(unittest.TestCase):
                         {"id": "lebron_james", "include_tattoos": True},
                     )
                     self.assertEqual(code, 200)
-                    self.assertEqual(apply_tat["applied_animations"], 70)
+                    self.assertEqual(apply_tat["applied_animations"], 79)
                     self.assertEqual(apply_tat["applied_tattoos"], 4)
                     self.assertIn("tattoo_clear", sent_ss_cmds)
 
@@ -477,7 +481,7 @@ class TestWebUI(unittest.TestCase):
                         {"id": "stephen_curry", "include_accessories": False, "include_shoes": False},
                     )
                     self.assertEqual(code, 200)
-                    self.assertEqual(apply_anim["applied_animations"], 70)
+                    self.assertEqual(apply_anim["applied_animations"], 79)
                     self.assertEqual(apply_anim["applied_accessories"], 0)
                     self.assertEqual(apply_anim["applied_shoes"], 0)
                     self.assertEqual(apply_anim["applied_tattoos"], 0)

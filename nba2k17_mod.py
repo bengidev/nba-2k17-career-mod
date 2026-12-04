@@ -840,6 +840,16 @@ def _cmd_animations_unlock(args: argparse.Namespace) -> int:
     )
 
 
+def _cmd_animations_park_in_nba(args: argparse.Namespace) -> int:
+    return _toggle_unlock_flag(
+        ipc_dir=Path(args.ipc_dir),
+        config_key="enable_park_anims_in_nba",
+        ipc_cmd="park_anims_in_nba",
+        label="Park animations in NBA",
+        state=args.state,
+    )
+
+
 def _cmd_ui(args: argparse.Namespace) -> int:
     run_web_ui(
         host=args.host,
@@ -926,6 +936,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_anim_unlock.add_argument("state", choices=["on", "off"], help="Toggle animations unlock (on|off)")
     p_anim_unlock.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
     p_anim_unlock.set_defaults(func=_cmd_animations_unlock)
+
+    p_anim_park_nba = anim_sub.add_parser(
+        "park-in-nba",
+        help="Enable or disable MyCourt/Park animations in NBA matches (experimental)",
+    )
+    p_anim_park_nba.add_argument("state", choices=["on", "off"], help="Toggle Park animations in NBA (on|off)")
+    p_anim_park_nba.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
+    p_anim_park_nba.set_defaults(func=_cmd_animations_park_in_nba)
 
     p_preset = sub.add_parser("preset", help="Save, apply, and list animation presets")
     preset_sub = p_preset.add_subparsers(dest="preset_cmd", required=True)

@@ -42,16 +42,84 @@ bool anim_set_unlock(bool enable) {
     }
 }
 
-void anim_apply_startup_patch(bool unlock_animations) {
+/*
+ * Experimental MyCourt/Park animations in NBA matches patch sites (NBA2K17.exe 1.12).
+ * Note: Intentionally does NOT patch 0x14126850a (Park celeb BLACKTOPDATA+0x28..0x38,
+ * empty in offline MyCAREER saves) or overwrite 0x141c54b00 (GameType anim bank bitmasks,
+ * which would strip NBA 5v5 free-throw/inbound/timeout categories).
+ */
+#define VA_PARK_DUNK_REPERTOIRE_GATE  0x14061f2dcULL
+#define VA_JUMPSHOT_LANDING_GATE      0x140f792f1ULL
+#define VA_PARK_ANIM_BANK_LOADER_GATE 0x141176866ULL
+#define VA_PARK_AMBIENT_JOG_GATE_1    0x1410d5056ULL
+#define VA_PARK_AMBIENT_JOG_GATE_2    0x1410d53f8ULL
+
+static const uint8_t kParkDunkGateOrig[6]     = { 0x0f, 0x84, 0xcb, 0x00, 0x00, 0x00 };
+static const uint8_t kParkDunkGatePatched[6]  = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kJumpshotGateOrig[2]     = { 0x74, 0x3d };
+static const uint8_t kJumpshotGatePatched[2]  = { 0x90, 0x90 };
+static const uint8_t kParkBankGateOrig[2]     = { 0x74, 0x0a };
+static const uint8_t kParkBankGatePatched[2]  = { 0x90, 0x90 };
+static const uint8_t kParkJog1Orig[3]         = { 0x0f, 0x44, 0xc7 };
+static const uint8_t kParkJog1Patched[3]      = { 0x90, 0x90, 0x90 };
+static const uint8_t kParkJog2Orig[3]         = { 0x0f, 0x44, 0xee };
+static const uint8_t kParkJog2Patched[3]      = { 0x90, 0x90, 0x90 };
+
+typedef struct {
+    uint64_t va;
+    const uint8_t *orig;
+    const uint8_t *patched;
+    size_t len;
+    const char *name;
+} AnimPatchSite;
+
+static const AnimPatchSite g_park_in_nba_sites[5] = {
+    { VA_PARK_DUNK_REPERTOIRE_GATE,  kParkDunkGateOrig, kParkDunkGatePatched, sizeof(kParkDunkGateOrig), "ParkDunkRepertoireGate" },
+    { VA_JUMPSHOT_LANDING_GATE,      kJumpshotGateOrig, kJumpshotGatePatched, sizeof(kJumpshotGateOrig), "JumpshotLandingGate" },
+    { VA_PARK_ANIM_BANK_LOADER_GATE, kParkBankGateOrig, kParkBankGatePatched, sizeof(kParkBankGateOrig), "ParkAnimBankLoaderGate" },
+    { VA_PARK_AMBIENT_JOG_GATE_1,    kParkJog1Orig,     kParkJog1Patched,     sizeof(kParkJog1Orig),     "ParkAmbientJogGate1" },
+    { VA_PARK_AMBIENT_JOG_GATE_2,    kParkJog2Orig,     kParkJog2Patched,     sizeof(kParkJog2Orig),     "ParkAmbientJogGate2" },
+};
+
+bool anim_set_park_in_nba(bool enable) {
+    size_t count = sizeof(g_park_in_nba_sites) / sizeof(g_park_in_nba_sites[0]);
+    if (enable) {
+        for (size_t i = 0; i < count; i++) {
+            const AnimPatchSite *s = &g_park_in_nba_sites[i];
+            if (mem_patch_apply(game_va(s->va), s->orig, s->patched, s->len, s->name) != 0) {
+                for (size_t j = i; j > 0; j--) {
+                    const AnimPatchSite *prev = &g_park_in_nba_sites[j - 1];
+                    (void)mem_patch_revert(game_va(prev->va), prev->orig, prev->patched, prev->len, prev->name);
+                }
+                return false;
+            }
+        }
+        return true;
+    } else {
+        bool all_ok = true;
+        for (size_t i = 0; i < count; i++) {
+            const AnimPatchSite *s = &g_park_in_nba_sites[i];
+            if (mem_patch_revert(game_va(s->va), s->orig, s->patched, s->len, s->name) != 0) {
+                all_ok = false;
+            }
+        }
+        return all_ok;
+    }
+}
+
+void anim_apply_startup_patch(bool unlock_animations, bool enable_park_anims_in_nba) {
     (void)anim_set_unlock(unlock_animations);
+    if (enable_park_anims_in_nba) {
+        (void)anim_set_park_in_nba(true);
+    }
 }
 
 /*
- * All 68 CareerData+0x6a7f0..0x6a8fc animation slots plus best_hand & best_dunk_hand
- * (70 slots total) with verified getter/setter VAs (plus inline bitfields for
- * rhythm_dribble and jumpshot_landing) in NBA2K17.exe.bak.
+ * All 68 CareerData+0x6a7f0..0x6a8fc animation slots plus best_hand,
+ * best_dunk_hand, and 9 BLACKTOPDATA+0x3c/+0x40 Contact Dunk & Alley-Oop
+ * bitmask packages (79 slots total) with verified getter/setter VAs in NBA2K17.exe.bak.
  */
-static const AnimSlotDef g_anim_slots[70] = {
+static const AnimSlotDef g_anim_slots[79] = {
     /* jumpshot (4) */
     { "shot_timing",         "jumpshot",    4, 0x14017d110ULL, 0x1404e35e0ULL, 0x6a86cu },
     { "shot_release",        "jumpshot",  218, 0x14017c460ULL, 0x1404e3590ULL, 0x6a8acu },
@@ -97,7 +165,13 @@ static const AnimSlotDef g_anim_slots[70] = {
     { "dunk_13",             "dunk",       92, 0x14017c980ULL, 0x1404e31e0ULL, 0x6a820u },
     { "dunk_14",             "dunk",       92, 0x14017c990ULL, 0x1404e3200ULL, 0x6a824u },
     { "dunk_15",             "dunk",       92, 0x14017c9a0ULL, 0x1404e3220ULL, 0x6a828u },
-    /* park_dunk (7) */
+    { "contact_dunk_1",      "dunk",        1, 0ULL,           0ULL,           0u },
+    { "contact_dunk_2",      "dunk",        1, 0ULL,           0ULL,           0u },
+    { "contact_dunk_3",      "dunk",        1, 0ULL,           0ULL,           0u },
+    { "contact_dunk_bigman", "dunk",        1, 0ULL,           0ULL,           0u },
+    { "alley_oop_pro",       "dunk",        1, 0ULL,           0ULL,           0u },
+    { "alley_oop_elite",     "dunk",        1, 0ULL,           0ULL,           0u },
+    /* park_dunk (10) */
     { "park_dunk_1",         "park_dunk",  92, 0x140515090ULL, 0x1405150d0ULL, 0x6a82cu },
     { "park_dunk_2",         "park_dunk",  92, 0x140515da0ULL, 0x140515de0ULL, 0x6a830u },
     { "park_dunk_3",         "park_dunk",  92, 0x140515e30ULL, 0x140515e70ULL, 0x6a834u },
@@ -105,6 +179,9 @@ static const AnimSlotDef g_anim_slots[70] = {
     { "park_dunk_5",         "park_dunk",  92, 0x140515f60ULL, 0x140515fb0ULL, 0x6a83cu },
     { "park_dunk_6",         "park_dunk",  92, 0x140516000ULL, 0x140516050ULL, 0x6a840u },
     { "park_dunk_7",         "park_dunk",  92, 0x140515b40ULL, 0x140515b80ULL, 0x6a844u },
+    { "park_alley_oop_1",    "park_dunk",   1, 0ULL,           0ULL,           0u },
+    { "park_alley_oop_2",    "park_dunk",   1, 0ULL,           0ULL,           0u },
+    { "park_alley_oop_3",    "park_dunk",   1, 0ULL,           0ULL,           0u },
     /* intro (5) */
     { "pregame_intro_1",     "intro",      81, 0x14017d130ULL, 0x1404e3620ULL, 0x6a848u },
     { "pregame_intro_2",     "intro",      81, 0x14017d140ULL, 0x1404e3640ULL, 0x6a84cu },
@@ -177,9 +254,63 @@ static int normalize_anim_write_value(const AnimSlotDef *def, int value) {
     return value;
 }
 
+typedef struct {
+    const char *name;
+    uint32_t offset;
+    uint32_t bit;
+} BlacktopBitmaskDef;
+
+static const BlacktopBitmaskDef g_blacktop_bitmask_slots[9] = {
+    { "contact_dunk_1",      0x3cu, 0u },
+    { "contact_dunk_2",      0x3cu, 1u },
+    { "contact_dunk_3",      0x3cu, 2u },
+    { "contact_dunk_bigman", 0x3cu, 3u },
+    { "alley_oop_pro",       0x40u, 1u },
+    { "alley_oop_elite",     0x40u, 2u },
+    { "park_alley_oop_1",    0x40u, 3u },
+    { "park_alley_oop_2",    0x40u, 4u },
+    { "park_alley_oop_3",    0x40u, 5u },
+};
+
+static bool resolve_blacktop_bitmask_slot(const char *name, uint32_t *out_offset, uint32_t *out_bit) {
+    if (name == NULL || name[0] == '\0') {
+        return false;
+    }
+    size_t count = sizeof(g_blacktop_bitmask_slots) / sizeof(g_blacktop_bitmask_slots[0]);
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(g_blacktop_bitmask_slots[i].name, name) == 0) {
+            if (out_offset != NULL) *out_offset = g_blacktop_bitmask_slots[i].offset;
+            if (out_bit != NULL) *out_bit = g_blacktop_bitmask_slots[i].bit;
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint8_t *get_blacktop_ptr(const void *player) {
+    if (player == NULL || !game_api_is_readable((const uint8_t *)player + 0xc8, sizeof(void *))) {
+        return NULL;
+    }
+    uint8_t *bt = *(uint8_t *const *)((const uint8_t *)player + 0xc8);
+    if (bt == NULL || !game_api_is_readable(bt + 0x3c, 8)) {
+        return NULL;
+    }
+    return bt;
+}
+
 static int read_anim_slot_player(const void *player, const AnimSlotDef *def) {
     if (player == NULL) {
         return 0;
+    }
+    uint32_t bt_off = 0u;
+    uint32_t bt_bit = 0u;
+    if (resolve_blacktop_bitmask_slot(def->name, &bt_off, &bt_bit)) {
+        const uint8_t *bt = get_blacktop_ptr(player);
+        if (bt == NULL) {
+            return 0;
+        }
+        uint32_t mask = *(const uint32_t *)(bt + bt_off);
+        return ((mask >> bt_bit) & 1u) ? 1 : 0;
     }
     if (def->getter_va != 0) {
         AnimGetterFn getter = (AnimGetterFn)game_va(def->getter_va);
@@ -203,9 +334,29 @@ static void write_anim_slot_player(void *player, const AnimSlotDef *def, int val
         return;
     }
     int hw_val = normalize_anim_write_value(def, value);
+    uint32_t bt_off = 0u;
+    uint32_t bt_bit = 0u;
+    if (resolve_blacktop_bitmask_slot(def->name, &bt_off, &bt_bit)) {
+        uint8_t *bt = get_blacktop_ptr(player);
+        if (bt != NULL) {
+            uint32_t *ptr = (uint32_t *)(bt + bt_off);
+            if (hw_val != 0) {
+                *ptr |= (1u << bt_bit);
+            } else {
+                *ptr &= ~(1u << bt_bit);
+            }
+        }
+        return;
+    }
     if (def->setter_va != 0) {
         AnimSetterFn setter = (AnimSetterFn)game_va(def->setter_va);
         setter(player, hw_val);
+        if (is_dunk_package_slot(def) && hw_val >= 88 && hw_val <= 91) {
+            uint8_t *bt = get_blacktop_ptr(player);
+            if (bt != NULL) {
+                *(uint32_t *)(bt + 0x3cu) |= (1u << (uint32_t)(hw_val - 88));
+            }
+        }
         return;
     }
     if (strcmp(def->name, "rhythm_dribble") == 0 &&
@@ -255,7 +406,12 @@ void anim_handle_get(const char *category, const char *slot, char *out_json, siz
         if (!slot_matches_filter(def, category, slot)) {
             continue;
         }
-        int val = read_anim_slot_player(read_p, def);
+        const void *src = read_p;
+        if (resolve_blacktop_bitmask_slot(def->name, NULL, NULL) &&
+            get_blacktop_ptr(src) == NULL && ud_player != NULL) {
+            src = ud_player;
+        }
+        int val = read_anim_slot_player(src, def);
 
         if (out_sz - pos <= 4) {
             break;
@@ -487,11 +643,15 @@ void anim_handle_copy(int from_index, const char *category, char *out_json, size
     }
 
     void *career = game_api_get_career_data();
+    bool src_has_blacktop = (get_blacktop_ptr(src_player) != NULL);
     size_t count = sizeof(g_anim_slots) / sizeof(g_anim_slots[0]);
     int copied = 0;
     for (size_t i = 0; i < count; i++) {
         const AnimSlotDef *def = &g_anim_slots[i];
         if (!slot_matches_filter(def, category, NULL)) {
+            continue;
+        }
+        if (resolve_blacktop_bitmask_slot(def->name, NULL, NULL) && !src_has_blacktop) {
             continue;
         }
         int val = read_anim_slot_player(src_player, def);
@@ -579,7 +739,8 @@ static uint32_t get_anim_option_hash(const char *slot_name, int value,
     if (strcmp(slot_name, "best_hand") == 0) {
         return (value == 0) ? 0x28035539u : (value == 1 ? 0x614D882Du : 0u);
     }
-    if (strcmp(slot_name, "best_dunk_hand") == 0) {
+    if (strcmp(slot_name, "best_dunk_hand") == 0 ||
+        resolve_blacktop_bitmask_slot(slot_name, NULL, NULL)) {
         return (value == 0) ? 0x5AD2306Au : (value == 1 ? 0x47658AC1u : 0u);
     }
     return 0u;

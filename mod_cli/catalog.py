@@ -45,12 +45,21 @@ ANIMATION_SLOT_LABELS: dict[str, str] = {
     "layup": "Layup Package",
     "dunk_1": "Go-To Dunk Package",
     **{f"dunk_{i}": f"Dunk Package {i}" for i in range(2, 16)},
+    "contact_dunk_1": "Contact Dunks 1",
+    "contact_dunk_2": "Contact Dunks 2",
+    "contact_dunk_3": "Contact Dunks 3",
+    "contact_dunk_bigman": "Bigman Contact Dunks",
+    "alley_oop_pro": "Pro Alley-Oop",
+    "alley_oop_elite": "Elite Alley-Oop",
     "pregame_intro_1": "Pre-Game 1",
     "pregame_intro_2": "Pre-Game 2",
     "jumpball_stand": "Jumpball Stand",
     "best_hand": "Dunk Emotion",
     "best_dunk_hand": "Chew Gum",
     **{f"park_dunk_{i}": f"Park Dunks ({i})" for i in range(1, 8)},
+    "park_alley_oop_1": "Park Alley-Oop 1",
+    "park_alley_oop_2": "Park Alley-Oop 2",
+    "park_alley_oop_3": "Park Alley-Oop 3",
     **{f"flashy_pass_{i}": f"Flashy Passes ({i})" for i in range(1, 8)},
     "park_walk": "Walking Around",
     "park_jog": "Jogging Around",
@@ -90,16 +99,25 @@ ANIMATION_SLOTS: tuple[dict[str, Any], ...] = (
     {"name": "post_protect_jumper", "category": "post", "max": 2},
     # layup (1)
     {"name": "layup", "category": "layup", "max": 21},
-    # dunk (15)
+    # dunk (21)
     *({"name": f"dunk_{i}", "category": "dunk", "max": 92} for i in range(1, 16)),
+    {"name": "contact_dunk_1", "category": "dunk", "max": 1},
+    {"name": "contact_dunk_2", "category": "dunk", "max": 1},
+    {"name": "contact_dunk_3", "category": "dunk", "max": 1},
+    {"name": "contact_dunk_bigman", "category": "dunk", "max": 1},
+    {"name": "alley_oop_pro", "category": "dunk", "max": 1},
+    {"name": "alley_oop_elite", "category": "dunk", "max": 1},
     # intro (5)
     {"name": "pregame_intro_1", "category": "intro", "max": 81},
     {"name": "pregame_intro_2", "category": "intro", "max": 81},
     {"name": "jumpball_stand", "category": "intro", "max": 30},
     {"name": "best_hand", "category": "intro", "max": 1},
     {"name": "best_dunk_hand", "category": "intro", "max": 1},
-    # park_dunk (7)
+    # park_dunk (10)
     *({"name": f"park_dunk_{i}", "category": "park_dunk", "max": 92} for i in range(1, 8)),
+    {"name": "park_alley_oop_1", "category": "park_dunk", "max": 1},
+    {"name": "park_alley_oop_2", "category": "park_dunk", "max": 1},
+    {"name": "park_alley_oop_3", "category": "park_dunk", "max": 1},
     # park (15)
     *({"name": f"flashy_pass_{i}", "category": "park", "max": 7} for i in range(1, 8)),
     {"name": "park_walk", "category": "park", "max": 101},
@@ -934,6 +952,18 @@ def extract_static_option_labels(
     bd0 = _loc_btree_lookup(loc_bytes, 0x5AD2306A) or "Off"
     bd1 = _loc_btree_lookup(loc_bytes, 0x47658AC1) or "On"
     result["best_dunk_hand"] = {0: bd0, 1: bd1}
+    for bt_slot in (
+        "contact_dunk_1",
+        "contact_dunk_2",
+        "contact_dunk_3",
+        "contact_dunk_bigman",
+        "alley_oop_pro",
+        "alley_oop_elite",
+        "park_alley_oop_1",
+        "park_alley_oop_2",
+        "park_alley_oop_3",
+    ):
+        result[bt_slot] = {0: bd0, 1: bd1}
 
     result["headband"] = {0: "None", 1: "Headband"}
 

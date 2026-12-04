@@ -183,11 +183,13 @@ class TestAccShoesBinary(unittest.TestCase):
             ("VA_RUNTIME_ACC_SYNC_MYCOURT_JE", 0x140B164BA, "kRuntimeAccSyncMyCourtOrig", "0f 84 9a 00 00 00"),
             ("VA_SPAWN_ACC_SKIP_JE", 0x140A49850, "kSpawnAccSkipOrig", "75 10"),
             ("VA_SYNC_ALL_COURT_ACC_MYCOURT_JE", 0x140B163A6, "kSyncAllCourtAccMyCourtOrig", "0f 84 88 00 00 00"),
-            ("VA_MYCOURT_OFFLINE_UNIFORM_JE", 0x140B16A52, "kMyCourtOfflineUniformOrig", "74 13"),
+            ("VA_HIDE_ACC_NO_UNIFORM_JNE", 0x140A9F6E5, "kHideAccNoUniformOrig", "75 78"),
             ("VA_ENTER_MYCOURT_CALL_5818B0", 0x140BC625A, "kEnterMyCourtCallOrig", "e8 51 b6 9b ff"),
             ("VA_CREATE_MODE_PLAYER", 0x1407054B0, "kCreateModePlayerPrologue", "48 89 4c 24 08 53 57"),
             ("VA_APPLY_MODE_CLOTHES_SHOES", 0x140712080, "kApplyModeClothesPrologue", "40 53 41 57 48 83 ec 38"),
-            ("VA_LOAD_NBA_UNIFORM", 0x140A2E8C0, "kLoadNbaUniformPrologue", "40 55 57 41 55 41 56"),
+            ("VA_GET_ACCESSORY_COLOR", 0x140A29290, "kGetAccessoryColorPrologue", "48 89 5c 24 08"),
+            ("VA_LOAD_NBA_HEADBAND", 0x140A2DF00, "kLoadNbaHeadbandPrologue", "40 53 57 41 56 48 83 ec 30"),
+            ("VA_UPDATE_HEADBAND", 0x140AAE8C0, "kUpdateHeadbandPrologue", "48 89 5c 24 20 56 48 83 ec 30"),
         )
         secs = _parse_pe_sections(EXE_BAK)
         with EXE_BAK.open("rb") as f:
@@ -218,16 +220,22 @@ class TestAccShoesBinary(unittest.TestCase):
                     )
 
         self.assertIn("0x8fffffffu", src.lower(), "Must mask +0x2e8 outfit mode bits when +0xb8 is NULL")
+        self.assertNotIn("VA_MYCOURT_OFFLINE_UNIFORM_JE", src)
+        self.assertNotIn("0x140b16a52", src.lower())
 
-        m_state = re.search(r"#define\s+VA_MYCOURT_STATE_PTR\s+0x([0-9a-fA-F]+)ULL", src)
-        self.assertIsNotNone(m_state, "Missing VA_MYCOURT_STATE_PTR")
-        self.assertEqual(int(m_state.group(1), 16), 0x149516220)
+        helper_vas = (
+            ("VA_GET_TEAM_UNIFORM_DESC", 0x1409F2BC0, "48 89 5c 24 08"),
+            ("VA_APPEARANCE_CTX_GET_UNIFORM", 0x140A6FC00, "48 8b 41 70 c3"),
+        )
         with EXE_BAK.open("rb") as f:
-            f.seek(_va_to_off(secs, 0x140BC8360))
-            insn = f.read(7)
-            self.assertEqual(insn[:3], b"\x48\x8b\x05")
-            disp = struct.unpack_from("<i", insn, 3)[0]
-            self.assertEqual(0x140BC8360 + 7 + disp, 0x149516220)
+            for va_name, expected_va, expected_hex in helper_vas:
+                m_va = re.search(rf"#define\s+{va_name}\s+0x([0-9a-fA-F]+)ULL", src)
+                self.assertIsNotNone(m_va, f"Missing {va_name}")
+                va = int(m_va.group(1), 16)
+                self.assertEqual(va, expected_va, f"{va_name} VA mismatch")
+                expected = bytes.fromhex(expected_hex)
+                f.seek(_va_to_off(secs, va))
+                self.assertEqual(f.read(len(expected)), expected, f"{va_name} bytes mismatch in exe.bak")
 
         game_api_src = (ROOT / "mod_src" / "game_api.c").read_text(encoding="utf-8")
         self.assertIn("0x146a06008ULL", game_api_src)

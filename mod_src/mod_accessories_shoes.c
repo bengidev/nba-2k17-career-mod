@@ -45,12 +45,15 @@ static const uint8_t kNavMenuOfflineGatePatched[5] = { 0xe9, 0x2f, 0x03, 0x00, 0
 #define VA_RUNTIME_ACC_SYNC_MYCOURT_JE 0x140b164baULL
 #define VA_SPAWN_ACC_SKIP_JE             0x140a49850ULL
 #define VA_SYNC_ALL_COURT_ACC_MYCOURT_JE 0x140b163a6ULL
-#define VA_MYCOURT_OFFLINE_UNIFORM_JE    0x140b16a52ULL
+#define VA_HIDE_ACC_NO_UNIFORM_JNE       0x140a9f6e5ULL
 #define VA_ENTER_MYCOURT_CALL_5818B0   0x140bc625aULL
 #define VA_CREATE_MODE_PLAYER          0x1407054b0ULL
 #define VA_APPLY_MODE_CLOTHES_SHOES    0x140712080ULL
-#define VA_LOAD_NBA_UNIFORM            0x140a2e8c0ULL
-#define VA_MYCOURT_STATE_PTR           0x149516220ULL
+#define VA_GET_ACCESSORY_COLOR         0x140a29290ULL
+#define VA_LOAD_NBA_HEADBAND           0x140a2df00ULL
+#define VA_UPDATE_HEADBAND             0x140aae8c0ULL
+#define VA_GET_TEAM_UNIFORM_DESC       0x1409f2bc0ULL
+#define VA_APPEARANCE_CTX_GET_UNIFORM  0x140a6fc00ULL
 #define VA_UPDATE_PLAYER_GEOM          0x1405818b0ULL
 #define VA_COPY_ACC_SLOTS              0x1405732e0ULL
 #define VA_FLUSH_RENDER_UPDATES        0x140bd2440ULL
@@ -69,16 +72,21 @@ static const uint8_t kSpawnAccSkipOrig[2]               = { 0x75, 0x10 };
 static const uint8_t kSpawnAccSkipPatched[2]            = { 0x90, 0x90 };
 static const uint8_t kSyncAllCourtAccMyCourtOrig[6]     = { 0x0f, 0x84, 0x88, 0x00, 0x00, 0x00 };
 static const uint8_t kSyncAllCourtAccMyCourtPatched[6]  = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
-static const uint8_t kMyCourtOfflineUniformOrig[2]      = { 0x74, 0x13 };
-static const uint8_t kMyCourtOfflineUniformPatched[2]   = { 0xeb, 0x13 };
+static const uint8_t kHideAccNoUniformOrig[2]         = { 0x75, 0x78 };
+static const uint8_t kHideAccNoUniformPatched[2]      = { 0xeb, 0x78 };
 static const uint8_t kEnterMyCourtCallOrig[5]         = { 0xe8, 0x51, 0xb6, 0x9b, 0xff };
 static const uint8_t kCreateModePlayerPrologue[7]     = { 0x48, 0x89, 0x4c, 0x24, 0x08, 0x53, 0x57 };
 static const uint8_t kApplyModeClothesPrologue[8]     = { 0x40, 0x53, 0x41, 0x57, 0x48, 0x83, 0xec, 0x38 };
-static const uint8_t kLoadNbaUniformPrologue[7]       = { 0x40, 0x55, 0x57, 0x41, 0x55, 0x41, 0x56 };
+static const uint8_t kGetAccessoryColorPrologue[5]    = { 0x48, 0x89, 0x5c, 0x24, 0x08 };
+static const uint8_t kLoadNbaHeadbandPrologue[9]      = { 0x40, 0x53, 0x57, 0x41, 0x56, 0x48, 0x83, 0xec, 0x30 };
+static const uint8_t kUpdateHeadbandPrologue[10]      = { 0x48, 0x89, 0x5c, 0x24, 0x20, 0x56, 0x48, 0x83, 0xec, 0x30 };
 
 typedef void *(*CreateModePlayerFn)(void *src_player, int mode, void *arg3);
 typedef void (*ApplyModeClothesShoesFn)(void *src_player, void *dst_player, int mode);
-typedef void (*LoadNBAUniformFn)(void *loader);
+typedef uint32_t (*GetAccessoryColorFn)(void *loader, int color_idx);
+typedef void (*LoadNBAHeadbandFn)(void *loader);
+typedef void (*UpdateHeadbandFn)(void *loader, void *model);
+typedef void *(*GetTeamUniformDescFn)(int is_away, const void *team_ptr);
 typedef void *(*AppearanceCtxGetPlayerFn)(void *ctx);
 
 static bool g_acc_unlocked = false;
@@ -86,7 +94,9 @@ static bool g_shoe_unlocked = false;
 static bool g_mycourt_hook_installed = false;
 static CreateModePlayerFn g_orig_create_mode_player = NULL;
 static ApplyModeClothesShoesFn g_orig_apply_mode_clothes_shoes = NULL;
-static LoadNBAUniformFn g_orig_load_nba_uniform = NULL;
+static GetAccessoryColorFn g_orig_get_accessory_color = NULL;
+static LoadNBAHeadbandFn g_orig_load_nba_headband = NULL;
+static UpdateHeadbandFn g_orig_update_headband = NULL;
 static void *volatile g_last_created_mode_player = NULL;
 static void *volatile g_last_mode_dst_player = NULL;
 
@@ -107,7 +117,7 @@ static bool sync_acc_mycourt_patches(void) {
         { VA_RUNTIME_ACC_SYNC_MYCOURT_JE, kRuntimeAccSyncMyCourtOrig, kRuntimeAccSyncMyCourtPatched, sizeof(kRuntimeAccSyncMyCourtOrig), "RuntimeAccSyncMyCourt" },
         { VA_SPAWN_ACC_SKIP_JE,             kSpawnAccSkipOrig,          kSpawnAccSkipPatched,          sizeof(kSpawnAccSkipOrig),          "SpawnAccSkip" },
         { VA_SYNC_ALL_COURT_ACC_MYCOURT_JE, kSyncAllCourtAccMyCourtOrig,kSyncAllCourtAccMyCourtPatched,sizeof(kSyncAllCourtAccMyCourtOrig),"SyncAllCourtAccMyCourt" },
-        { VA_MYCOURT_OFFLINE_UNIFORM_JE,    kMyCourtOfflineUniformOrig, kMyCourtOfflineUniformPatched, sizeof(kMyCourtOfflineUniformOrig), "MyCourtOfflineUniform" },
+        { VA_HIDE_ACC_NO_UNIFORM_JNE,       kHideAccNoUniformOrig,      kHideAccNoUniformPatched,      sizeof(kHideAccNoUniformOrig),      "HideAccNoUniform" },
     };
     const size_t count = sizeof(kPatches) / sizeof(kPatches[0]);
 
@@ -1068,38 +1078,109 @@ static void __cdecl hook_enter_mycourt_appearance(void *player, int flag) {
     orig_fn(player, flag);
 }
 
-static void hook_load_nba_uniform(void *loader) {
-    if (g_acc_unlocked && loader && game_api_is_readable((const uint8_t *)loader + 0xc90, sizeof(void *))) {
-        void *ctx = (uint8_t *)loader + 0xc90;
-        const uintptr_t *vt = *(const uintptr_t *const *)ctx;
-        if (vt && game_api_is_readable(vt, 0x100)) {
-            AppearanceCtxGetPlayerFn get_player =
-                (AppearanceCtxGetPlayerFn)(void *)vt[0xf8 / sizeof(uintptr_t)];
-            void *player = get_player ? get_player(ctx) : NULL;
-            if (player && game_api_is_readable(player, 0x300)) {
-                uint32_t flags_2e8 = *(const uint32_t *)((const uint8_t *)player + 0x2e8);
-                const void *street_outfit = *(const void *const *)((const uint8_t *)player + 0xb8);
-                const void *const *mode_slot = (const void *const *)game_va(VA_MYCOURT_STATE_PTR);
-                bool mycourt_free_roam = false;
-                if (game_api_is_readable(mode_slot, sizeof(void *))) {
-                    const void *mode_obj = *mode_slot;
-                    if (mode_obj != NULL && game_api_is_readable(mode_obj, 8)) {
-                        mycourt_free_roam = (*(const int32_t *)((const uint8_t *)mode_obj + 4) == 0);
-                    }
-                }
-                if ((flags_2e8 & 0x70000000u) != 0u && street_outfit != NULL && mycourt_free_roam) {
-                    static LONG s_skip_logs = 0;
-                    if (InterlockedIncrement(&s_skip_logs) <= 8) {
-                        mod_ipc_log("[acc_shoes] Skipped duplicate LoadNBAUniform in MyCOURT street-outfit mode (player=0x%llx +2e8=0x%08x)",
-                                    (unsigned long long)(uintptr_t)player, flags_2e8);
-                    }
-                    return;
-                }
-            }
+static const void *resolve_team_ptr_from_player(const void *player) {
+    if (!player || !game_api_is_readable(player, 0xb0)) {
+        return NULL;
+    }
+    const void *team = *(const void *const *)((const uint8_t *)player + 0x58);
+    if (team && game_api_is_readable(team, 0x708)) {
+        return team;
+    }
+    team = *(const void *const *)((const uint8_t *)player + 0xa0);
+    if (team && game_api_is_readable(team, 0x708)) {
+        return team;
+    }
+    return NULL;
+}
+
+static void *resolve_fallback_team_uniform(const void *player) {
+    const void *team = resolve_team_ptr_from_player(player);
+    if (!team) {
+        void *mp_roster = game_api_get_myplayer();
+        if (mp_roster && player_matches_myplayer_name(player, mp_roster)) {
+            team = resolve_team_ptr_from_player(mp_roster);
         }
     }
-    if (g_orig_load_nba_uniform) {
-        g_orig_load_nba_uniform(loader);
+    if (!team) {
+        return NULL;
+    }
+    GetTeamUniformDescFn get_team_uniform =
+        (GetTeamUniformDescFn)(void *)game_va(VA_GET_TEAM_UNIFORM_DESC);
+    void *ud = get_team_uniform(0, team);
+    if (!ud || !game_api_is_readable(ud, 0x90)) {
+        return NULL;
+    }
+    return ud;
+}
+
+static bool swap_ctx_uniform_if_null(void *loader, void ***out_ctx_slot) {
+    *out_ctx_slot = NULL;
+    if (!g_acc_unlocked || !loader ||
+        !game_api_is_readable((const uint8_t *)loader + 0xc90, 0x78)) {
+        return false;
+    }
+    uint8_t *ctx = (uint8_t *)loader + 0xc90;
+    const uintptr_t *vt = *(const uintptr_t *const *)ctx;
+    if (!vt || !game_api_is_readable(vt, 0x100)) {
+        return false;
+    }
+    if (vt[0xa8 / sizeof(uintptr_t)] != game_va(VA_APPEARANCE_CTX_GET_UNIFORM)) {
+        return false;
+    }
+    void **ud_slot = (void **)(ctx + 0x70);
+    if (*ud_slot != NULL) {
+        return false;
+    }
+    AppearanceCtxGetPlayerFn get_player =
+        (AppearanceCtxGetPlayerFn)(void *)vt[0xf8 / sizeof(uintptr_t)];
+    void *player = get_player ? get_player(ctx) : NULL;
+    void *fallback_ud = resolve_fallback_team_uniform(player);
+    if (!fallback_ud) {
+        return false;
+    }
+    *ud_slot = fallback_ud;
+    *out_ctx_slot = ud_slot;
+
+    static LONG s_fallback_logs = 0;
+    if (InterlockedIncrement(&s_fallback_logs) <= 6) {
+        mod_ipc_log("[acc_shoes] Applied fallback team UniformDesc=0x%llx for accessory/headband color (player=0x%llx)",
+                    (unsigned long long)(uintptr_t)fallback_ud,
+                    (unsigned long long)(uintptr_t)player);
+    }
+    return true;
+}
+
+static uint32_t hook_get_accessory_color(void *loader, int color_idx) {
+    void **ud_slot = NULL;
+    bool swapped = swap_ctx_uniform_if_null(loader, &ud_slot);
+    uint32_t color = g_orig_get_accessory_color
+        ? g_orig_get_accessory_color(loader, color_idx)
+        : 0xff000000u;
+    if (swapped && ud_slot) {
+        *ud_slot = NULL;
+    }
+    return color;
+}
+
+static void hook_load_nba_headband(void *loader) {
+    void **ud_slot = NULL;
+    bool swapped = swap_ctx_uniform_if_null(loader, &ud_slot);
+    if (g_orig_load_nba_headband) {
+        g_orig_load_nba_headband(loader);
+    }
+    if (swapped && ud_slot) {
+        *ud_slot = NULL;
+    }
+}
+
+static void hook_update_headband(void *loader, void *model) {
+    void **ud_slot = NULL;
+    bool swapped = swap_ctx_uniform_if_null(loader, &ud_slot);
+    if (g_orig_update_headband) {
+        g_orig_update_headband(loader, model);
+    }
+    if (swapped && ud_slot) {
+        *ud_slot = NULL;
     }
 }
 
@@ -1124,12 +1205,28 @@ void acc_shoes_install_mycourt_hook(void) {
                               "ApplyModeClothesAndShoes") != 0) {
         ok = false;
     }
-    if (mem_patch_func_detour(game_va(VA_LOAD_NBA_UNIFORM),
-                              kLoadNbaUniformPrologue,
-                              sizeof(kLoadNbaUniformPrologue),
-                              (void *)hook_load_nba_uniform,
-                              (void **)&g_orig_load_nba_uniform,
-                              "LoadNBAUniform") != 0) {
+    if (mem_patch_func_detour(game_va(VA_GET_ACCESSORY_COLOR),
+                              kGetAccessoryColorPrologue,
+                              sizeof(kGetAccessoryColorPrologue),
+                              (void *)hook_get_accessory_color,
+                              (void **)&g_orig_get_accessory_color,
+                              "GetAccessoryColor") != 0) {
+        ok = false;
+    }
+    if (mem_patch_func_detour(game_va(VA_LOAD_NBA_HEADBAND),
+                              kLoadNbaHeadbandPrologue,
+                              sizeof(kLoadNbaHeadbandPrologue),
+                              (void *)hook_load_nba_headband,
+                              (void **)&g_orig_load_nba_headband,
+                              "LoadNBAAccessories_Headband") != 0) {
+        ok = false;
+    }
+    if (mem_patch_func_detour(game_va(VA_UPDATE_HEADBAND),
+                              kUpdateHeadbandPrologue,
+                              sizeof(kUpdateHeadbandPrologue),
+                              (void *)hook_update_headband,
+                              (void **)&g_orig_update_headband,
+                              "UpdateHeadband") != 0) {
         ok = false;
     }
     if (mem_patch_call_detour(game_va(VA_ENTER_MYCOURT_CALL_5818B0),

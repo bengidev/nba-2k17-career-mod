@@ -33,7 +33,11 @@
 #define VA_TATTOO_GET_IFF           0x140a6b7a0ULL
 #define VA_TATTOO_MARK_DIRTY        0x140797950ULL
 #define VA_CLEAR_TATTOO_CACHE       0x1409a8a20ULL
-#define VA_REBUILD_TATTOO_TEXTURE   0x1409a8a50ULL
+/*
+ * NOTE: 0x1409a8a50 is GameModePictureTaker_TakePictures (a modal sub-GameMode),
+ * NOT an in-frame helper — never call it from PeekMessageA or hooks. Keep
+ * VA_REBUILD_TATTOO_OFFLINE (0x1409a8b69) patched so engine transitions work offline.
+ */
 #define VA_REBUILD_TATTOO_OFFLINE   0x1409a8b69ULL
 #define VA_BAKE_TATTOO_ONLINE_CALL  0x140798301ULL
 
@@ -92,7 +96,6 @@ typedef void (*TattooSetScaleFn)(void *slot, float sx, float sy);
 typedef const uint16_t *(*TattooGetIffFn)(int tattoo_id);
 typedef void (*TattooMarkDirtyFn)(void *user_data, int dirty);
 typedef void (*ClearTattooCacheFn)(void);
-typedef void (*RebuildTattooTextureFn)(int flags);
 typedef void *(*EngineAllocFn)(size_t size, uint32_t tag, uint32_t line,
                                uint32_t align, uint32_t flags);
 typedef int (*RtCreateFn)(void *rt, uint32_t fmt, uint32_t width, uint32_t height,
@@ -763,11 +766,8 @@ static void rebuild_live_tattoos(void *user_data, const uint8_t *base) {
     sync_ui_tattoo_staging(base);
     TattooMarkDirtyFn mark_dirty = (TattooMarkDirtyFn)(void *)game_va(VA_TATTOO_MARK_DIRTY);
     ClearTattooCacheFn clear_cache = (ClearTattooCacheFn)(void *)game_va(VA_CLEAR_TATTOO_CACHE);
-    RebuildTattooTextureFn rebuild_tex =
-        (RebuildTattooTextureFn)(void *)game_va(VA_REBUILD_TATTOO_TEXTURE);
     mark_dirty(user_data, 1);
     clear_cache();
-    rebuild_tex(4);
 }
 
 static bool tattoo_ensure_playercreate_archive(void *user_data, const uint8_t *base) {
@@ -830,6 +830,9 @@ void tattoo_ensure_live_render_targets(void) {
     if (!game_api_is_main_thread()) {
         return;
     }
+    if (!game_api_get_myplayer()) {
+        return;
+    }
     void *user_data = NULL;
     uint8_t *base = get_tattoo_array(&user_data);
     if (!base) {
@@ -839,7 +842,9 @@ void tattoo_ensure_live_render_targets(void) {
         return;
     }
 
-    (void)tattoo_ensure_playercreate_archive(user_data, base);
+    if (!tattoo_ensure_playercreate_archive(user_data, base)) {
+        return;
+    }
 
     int32_t *active_flag = (int32_t *)game_va(VA_TATTOO_RT_ACTIVE_FLAG);
     if (!game_api_is_readable(active_flag, sizeof(int32_t)) || *active_flag != 0) {

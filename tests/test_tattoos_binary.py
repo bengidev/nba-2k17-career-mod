@@ -230,6 +230,13 @@ class TestTattoosBinary(unittest.TestCase):
             expected_wstr = "playercreate.iff\x00".encode("utf-16-le")
             self.assertEqual(f.read(len(expected_wstr)), expected_wstr)
 
+        # Must never invoke GameModePictureTaker_TakePictures (0x1409a8a50) from PeekMessageA/hooks,
+        # and must gate live RTs on MyPLAYER + playercreate.iff loaded.
+        self.assertNotIn("VA_REBUILD_TATTOO_TEXTURE", src)
+        self.assertNotIn("RebuildTattooTextureFn", src)
+        self.assertIn("if (!game_api_get_myplayer())", src)
+        self.assertIn("if (!tattoo_ensure_playercreate_archive(", src)
+
 
 if __name__ == "__main__":
     unittest.main()

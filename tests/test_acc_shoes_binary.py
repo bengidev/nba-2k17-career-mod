@@ -178,8 +178,12 @@ class TestAccShoesBinary(unittest.TestCase):
         patch_specs = (
             ("VA_CREATE_MODE_MASK_138", 0x14070567D, "kCreateModeMaskOrig", "83 e0 0e"),
             ("VA_CREATE_MODE_CLEAR_ACC", 0x140705AC8, "kCreateModeClearAccOrig", "e8 73 d6 e6 ff"),
+            ("VA_CREATE_MODE_CLEAR_ACC_M6", 0x140705AFB, "kCreateModeClearAccM6Orig", "e8 40 d6 e6 ff"),
+            ("VA_CREATE_MODE_CLEAR_ACC_M45", 0x140705B2E, "kCreateModeClearAccM45Orig", "e8 0d d6 e6 ff"),
             ("VA_RUNTIME_ACC_SYNC_MYCOURT_JE", 0x140B164BA, "kRuntimeAccSyncMyCourtOrig", "0f 84 9a 00 00 00"),
             ("VA_ENTER_MYCOURT_CALL_5818B0", 0x140BC625A, "kEnterMyCourtCallOrig", "e8 51 b6 9b ff"),
+            ("VA_CREATE_MODE_PLAYER", 0x1407054B0, "kCreateModePlayerPrologue", "48 89 4c 24 08 53 57"),
+            ("VA_APPLY_MODE_CLOTHES_SHOES", 0x140712080, "kApplyModeClothesPrologue", "40 53 41 57 48 83 ec 38"),
         )
         secs = _parse_pe_sections(EXE_BAK)
         with EXE_BAK.open("rb") as f:
@@ -208,6 +212,19 @@ class TestAccShoesBinary(unittest.TestCase):
                         f"{va_name} [0x{p_start:x}, 0x{p_end:x}) overlaps "
                         f"{entry.name} [0x{c_start:x}, 0x{c_end:x})",
                     )
+
+        self.assertIn("0x8fffffffu", src.lower(), "Must mask +0x2e8 outfit mode bits when +0xb8 is NULL")
+
+        game_api_src = (ROOT / "mod_src" / "game_api.c").read_text(encoding="utf-8")
+        self.assertIn("0x146a06008ULL", game_api_src)
+        self.assertIn("0x146a064d0ULL", game_api_src)
+        with EXE_BAK.open("rb") as f:
+            for insn_va, expected_target in ((0x140B2CE4B, 0x146A06008), (0x140B2CE73, 0x146A064D0)):
+                f.seek(_va_to_off(secs, insn_va))
+                insn = f.read(7)
+                self.assertEqual(insn[:3], b"\x48\x8d\x0d")
+                disp = struct.unpack_from("<i", insn, 3)[0]
+                self.assertEqual(insn_va + 7 + disp, expected_target)
 
 
 if __name__ == "__main__":

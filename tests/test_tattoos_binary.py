@@ -148,6 +148,74 @@ class TestTattoosBinary(unittest.TestCase):
                 f"{entry.name} [0x{c_start:x}, 0x{c_end:x})",
             )
 
+    def test_3d_tattoo_compositor_patches_rts_and_staging_match_exe_bak(self):
+        src = TATTOOS_C.read_text(encoding="utf-8")
+        patch_specs = (
+            ("VA_BAKE_TATTOO_ONLINE_CALL", 0x140798301, "kBakeTattooOnlineOrig", "e8 8a 01 00 00"),
+            ("VA_EDIT_MP_TATTOO_INIT", 0x140D2E0E0, "kEditMpTattooInitPrologue", "48 89 5c 24 08"),
+            ("VA_EDIT_MP_TATTOO_CLOSE", 0x140D0FC50, "kEditMpTattooClosePrologue", "40 56 48 81 ec 90 00 00 00"),
+        )
+        secs = _parse_pe_sections(EXE_BAK)
+        with EXE_BAK.open("rb") as f:
+            for va_name, expected_va, orig_arr, expected_hex in patch_specs:
+                m_va = re.search(rf"#define\s+{va_name}\s+0x([0-9a-fA-F]+)ULL", src)
+                self.assertIsNotNone(m_va, f"Missing {va_name}")
+                va = int(m_va.group(1), 16)
+                self.assertEqual(va, expected_va, f"{va_name} VA mismatch")
+
+                m_bytes = re.search(rf"{orig_arr}\[\d+\]\s*=\s*\{{([^}}]+)\}}", src)
+                self.assertIsNotNone(m_bytes, f"Missing {orig_arr}")
+                orig = bytes(int(x.strip(), 16) for x in m_bytes.group(1).split(","))
+                self.assertEqual(orig, bytes.fromhex(expected_hex), f"{orig_arr} mismatch")
+
+                f.seek(_va_to_off(secs, va))
+                self.assertEqual(f.read(len(orig)), orig, f"{va_name} bytes mismatch in exe.bak")
+
+                p_start = va
+                p_end = va + len(orig)
+                for entry in currency_patch.PATCHES:
+                    c_start = entry.va
+                    c_end = entry.va + len(entry.orig_bytes)
+                    self.assertFalse(
+                        max(p_start, c_start) < min(p_end, c_end),
+                        f"{va_name} [0x{p_start:x}, 0x{p_end:x}) overlaps "
+                        f"{entry.name} [0x{c_start:x}, 0x{c_end:x})",
+                    )
+
+            # Verify RT helper VAs and RIP-relative globals against NBA2K17.exe.bak
+            fn_prologues = {
+                "VA_ENGINE_ALLOC": (0x14126A470, "48 89 5c 24 08 48 89 74 24 18"),
+                "VA_RT_CREATE": (0x1412FB450, "48 89 5c 24 08 48 89 6c 24 10"),
+                "VA_RT_RELEASE_GPU": (0x1412F9CC0, "48 89 5c 24 08 57 48 83 ec 20"),
+            }
+            for fn_name, (expected_va, prefix_hex) in fn_prologues.items():
+                m_va = re.search(rf"#define\s+{fn_name}\s+0x([0-9a-fA-F]+)ULL", src)
+                self.assertIsNotNone(m_va, f"Missing {fn_name}")
+                va = int(m_va.group(1), 16)
+                self.assertEqual(va, expected_va)
+                f.seek(_va_to_off(secs, va))
+                prefix = bytes.fromhex(prefix_hex)
+                self.assertEqual(f.read(len(prefix)), prefix)
+
+            rip_refs = (
+                ("VA_UI_TATTOO_STAGING", 0x140D29354, 7, 3, 0x14956A178),
+                ("VA_GFX_CONFIG_PTR", 0x140D2E28A, 7, 3, 0x1496CF330),
+                ("VA_RT_VTABLE", 0x140D2E2C9, 7, 3, 0x1415B8EC0),
+                ("VA_TATTOO_RT_ARMS", 0x140D2E33E, 7, 3, 0x1495893B0),
+                ("VA_TATTOO_RT_CHEST", 0x140D2E3EF, 7, 3, 0x1495893A0),
+                ("VA_TATTOO_RT_NECK", 0x140D2E4A0, 7, 3, 0x1495893C0),
+                ("VA_TATTOO_RT_LEGS", 0x140D2E551, 7, 3, 0x1495893D0),
+                ("VA_TATTOO_RT_ACTIVE_FLAG", 0x140D2E579, 10, 2, 0x14958939C),
+            )
+            for sym_name, insn_va, insn_len, disp_off, expected_target in rip_refs:
+                m_va = re.search(rf"#define\s+{sym_name}\s+0x([0-9a-fA-F]+)ULL", src)
+                self.assertIsNotNone(m_va, f"Missing {sym_name}")
+                self.assertEqual(int(m_va.group(1), 16), expected_target)
+                f.seek(_va_to_off(secs, insn_va))
+                insn = f.read(insn_len)
+                disp = struct.unpack_from("<i", insn, disp_off)[0]
+                self.assertEqual(insn_va + insn_len + disp, expected_target)
+
 
 if __name__ == "__main__":
     unittest.main()

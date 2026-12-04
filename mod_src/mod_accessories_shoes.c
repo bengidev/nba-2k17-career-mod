@@ -40,23 +40,40 @@ static const uint8_t kNavMenuOfflineGatePatched[5] = { 0xe9, 0x2f, 0x03, 0x00, 0
 
 #define VA_CREATE_MODE_MASK_138        0x14070567dULL
 #define VA_CREATE_MODE_CLEAR_ACC       0x140705ac8ULL
+#define VA_CREATE_MODE_CLEAR_ACC_M6    0x140705afbULL
+#define VA_CREATE_MODE_CLEAR_ACC_M45   0x140705b2eULL
 #define VA_RUNTIME_ACC_SYNC_MYCOURT_JE 0x140b164baULL
 #define VA_ENTER_MYCOURT_CALL_5818B0   0x140bc625aULL
+#define VA_CREATE_MODE_PLAYER          0x1407054b0ULL
+#define VA_APPLY_MODE_CLOTHES_SHOES    0x140712080ULL
 #define VA_UPDATE_PLAYER_GEOM          0x1405818b0ULL
 #define VA_COPY_ACC_SLOTS              0x1405732e0ULL
 #define VA_FLUSH_RENDER_UPDATES        0x140bd2440ULL
 
-static const uint8_t kCreateModeMaskOrig[3]          = { 0x83, 0xe0, 0x0e };
-static const uint8_t kCreateModeMaskPatched[3]       = { 0x90, 0x90, 0x90 };
-static const uint8_t kCreateModeClearAccOrig[5]      = { 0xe8, 0x73, 0xd6, 0xe6, 0xff };
-static const uint8_t kCreateModeClearAccPatched[5]   = { 0x90, 0x90, 0x90, 0x90, 0x90 };
-static const uint8_t kRuntimeAccSyncMyCourtOrig[6]   = { 0x0f, 0x84, 0x9a, 0x00, 0x00, 0x00 };
-static const uint8_t kRuntimeAccSyncMyCourtPatched[6]= { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
-static const uint8_t kEnterMyCourtCallOrig[5]        = { 0xe8, 0x51, 0xb6, 0x9b, 0xff };
+static const uint8_t kCreateModeMaskOrig[3]           = { 0x83, 0xe0, 0x0e };
+static const uint8_t kCreateModeMaskPatched[3]        = { 0x90, 0x90, 0x90 };
+static const uint8_t kCreateModeClearAccOrig[5]       = { 0xe8, 0x73, 0xd6, 0xe6, 0xff };
+static const uint8_t kCreateModeClearAccPatched[5]    = { 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kCreateModeClearAccM6Orig[5]     = { 0xe8, 0x40, 0xd6, 0xe6, 0xff };
+static const uint8_t kCreateModeClearAccM6Patched[5]  = { 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kCreateModeClearAccM45Orig[5]    = { 0xe8, 0x0d, 0xd6, 0xe6, 0xff };
+static const uint8_t kCreateModeClearAccM45Patched[5] = { 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kRuntimeAccSyncMyCourtOrig[6]    = { 0x0f, 0x84, 0x9a, 0x00, 0x00, 0x00 };
+static const uint8_t kRuntimeAccSyncMyCourtPatched[6] = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kEnterMyCourtCallOrig[5]         = { 0xe8, 0x51, 0xb6, 0x9b, 0xff };
+static const uint8_t kCreateModePlayerPrologue[7]     = { 0x48, 0x89, 0x4c, 0x24, 0x08, 0x53, 0x57 };
+static const uint8_t kApplyModeClothesPrologue[8]     = { 0x40, 0x53, 0x41, 0x57, 0x48, 0x83, 0xec, 0x38 };
+
+typedef void *(*CreateModePlayerFn)(void *src_player, int mode, void *arg3);
+typedef void (*ApplyModeClothesShoesFn)(void *src_player, void *dst_player, int mode);
 
 static bool g_acc_unlocked = false;
 static bool g_shoe_unlocked = false;
 static bool g_mycourt_hook_installed = false;
+static CreateModePlayerFn g_orig_create_mode_player = NULL;
+static ApplyModeClothesShoesFn g_orig_apply_mode_clothes_shoes = NULL;
+static void *volatile g_last_created_mode_player = NULL;
+static void *volatile g_last_mode_dst_player = NULL;
 
 static bool sync_acc_mycourt_patches(void) {
     if (g_acc_unlocked) {
@@ -68,6 +85,16 @@ static bool sync_acc_mycourt_patches(void) {
         if (mem_patch_apply(game_va(VA_CREATE_MODE_CLEAR_ACC),
                             kCreateModeClearAccOrig, kCreateModeClearAccPatched,
                             sizeof(kCreateModeClearAccOrig), "CreateModeClearAcc") != 0) {
+            return false;
+        }
+        if (mem_patch_apply(game_va(VA_CREATE_MODE_CLEAR_ACC_M6),
+                            kCreateModeClearAccM6Orig, kCreateModeClearAccM6Patched,
+                            sizeof(kCreateModeClearAccM6Orig), "CreateModeClearAccM6") != 0) {
+            return false;
+        }
+        if (mem_patch_apply(game_va(VA_CREATE_MODE_CLEAR_ACC_M45),
+                            kCreateModeClearAccM45Orig, kCreateModeClearAccM45Patched,
+                            sizeof(kCreateModeClearAccM45Orig), "CreateModeClearAccM45") != 0) {
             return false;
         }
         if (mem_patch_apply(game_va(VA_RUNTIME_ACC_SYNC_MYCOURT_JE),
@@ -86,6 +113,16 @@ static bool sync_acc_mycourt_patches(void) {
         if (mem_patch_revert(game_va(VA_CREATE_MODE_CLEAR_ACC),
                              kCreateModeClearAccOrig, kCreateModeClearAccPatched,
                              sizeof(kCreateModeClearAccOrig), "CreateModeClearAcc") != 0) {
+            ok = false;
+        }
+        if (mem_patch_revert(game_va(VA_CREATE_MODE_CLEAR_ACC_M6),
+                             kCreateModeClearAccM6Orig, kCreateModeClearAccM6Patched,
+                             sizeof(kCreateModeClearAccM6Orig), "CreateModeClearAccM6") != 0) {
+            ok = false;
+        }
+        if (mem_patch_revert(game_va(VA_CREATE_MODE_CLEAR_ACC_M45),
+                             kCreateModeClearAccM45Orig, kCreateModeClearAccM45Patched,
+                             sizeof(kCreateModeClearAccM45Orig), "CreateModeClearAccM45") != 0) {
             ok = false;
         }
         if (mem_patch_revert(game_va(VA_RUNTIME_ACC_SYNC_MYCOURT_JE),
@@ -362,23 +399,55 @@ void acc_shoes_sync_userdata_to_player(void *dst_player);
 static void sync_acc_shoes_to_player(void *src_player, void *dst_player,
                                      bool sync_acc, bool sync_shoes);
 
+static bool player_matches_myplayer_name(const void *candidate, const void *ref_mp) {
+    if (!candidate || !ref_mp || !game_api_is_readable(candidate, 0x300)) {
+        return false;
+    }
+    if (candidate == ref_mp) {
+        return true;
+    }
+    char c_first[64] = {0};
+    char c_last[64] = {0};
+    char r_first[64] = {0};
+    char r_last[64] = {0};
+    game_api_get_player_name(candidate, c_first, sizeof(c_first), c_last, sizeof(c_last));
+    game_api_get_player_name(ref_mp, r_first, sizeof(r_first), r_last, sizeof(r_last));
+    if (r_first[0] == '\0' && r_last[0] == '\0') {
+        return false;
+    }
+    return strcmp(c_first, r_first) == 0 && strcmp(c_last, r_last) == 0;
+}
+
+static size_t collect_aux_myplayer_targets(const void *ref_mp, void *out_targets[6]) {
+    out_targets[0] = game_api_get_mode_active_player();
+    out_targets[1] = game_api_get_ui_edit_player();
+    out_targets[2] = game_api_get_court_template_player();
+
+    void *sc0 = game_api_get_static_court_player(0);
+    out_targets[3] = player_matches_myplayer_name(sc0, ref_mp) ? sc0 : NULL;
+
+    void *sc1 = game_api_get_static_court_player(1);
+    out_targets[4] = player_matches_myplayer_name(sc1, ref_mp) ? sc1 : NULL;
+
+    void *last_dst = g_last_mode_dst_player;
+    out_targets[5] = player_matches_myplayer_name(last_dst, ref_mp) ? last_dst : NULL;
+    return 6;
+}
+
 static void sync_gear_to_other_targets(void *src_player, void *mp, void *ud_mp,
                                        bool sync_acc, bool sync_shoes) {
     if (!src_player) {
         return;
     }
-    void *others[3] = {
-        game_api_get_mode_active_player(),
-        game_api_get_ui_edit_player(),
-        game_api_get_court_template_player(),
-    };
-    for (int i = 0; i < 3; i++) {
+    void *others[6] = {0};
+    size_t n = collect_aux_myplayer_targets(src_player, others);
+    for (size_t i = 0; i < n; i++) {
         void *t = others[i];
         if (!t || t == src_player || t == mp || t == ud_mp) {
             continue;
         }
         bool dup = false;
-        for (int j = 0; j < i; j++) {
+        for (size_t j = 0; j < i; j++) {
             if (others[j] == t) {
                 dup = true;
                 break;
@@ -430,18 +499,16 @@ void acc_handle_set(const char *slot, int value, char *out_json, size_t out_sz) 
         AccColorSetterFn fn = (AccColorSetterFn)(void *)game_va(c->setter_va);
         if (mp_ok) fn(mp, value);
         if (ud_ok) fn(ud_mp, value);
-        void *others[3] = {
-            game_api_get_mode_active_player(),
-            game_api_get_ui_edit_player(),
-            game_api_get_court_template_player(),
-        };
-        for (int i = 0; i < 3; i++) {
+        void *ref_mp = ud_ok ? ud_mp : mp;
+        void *others[6] = {0};
+        size_t n = collect_aux_myplayer_targets(ref_mp, others);
+        for (size_t i = 0; i < n; i++) {
             void *t = others[i];
             if (!t || t == mp || t == ud_mp || !game_api_is_readable(t, 0x300)) {
                 continue;
             }
             bool dup = false;
-            for (int j = 0; j < i; j++) {
+            for (size_t j = 0; j < i; j++) {
                 if (others[j] == t) {
                     dup = true;
                     break;
@@ -847,6 +914,17 @@ static void sync_acc_shoes_to_player(void *ud_player, void *dst_player,
             *(uint32_t *)((uint8_t *)dst_player + off) =
                 *(const uint32_t *)((const uint8_t *)ud_player + off);
         }
+
+        /*
+         * When no street outfit (+0xb8) is equipped (offline MyCOURT/MyCAREER),
+         * clear bits 28..30 (0x70000000) of +0x2e8 so .appearance (0x140733013)
+         * and CourtPlayerLoader (0x140b16a48) select outfit_mode 0 (NBA Uniform +
+         * NBA Accessories + Team Colors) instead of empty offline street clothes.
+         */
+        const void *street_outfit = *(const void *const *)((const uint8_t *)dst_player + 0xb8);
+        if (street_outfit == NULL) {
+            *(uint32_t *)((uint8_t *)dst_player + 0x2e8) &= 0x8fffffffu;
+        }
     }
 
     if (sync_shoes) {
@@ -880,48 +958,107 @@ void acc_shoes_refresh_on_main_thread(void) {
     if (!ud_player) {
         return;
     }
-    void *targets[4] = {
-        game_api_get_myplayer(),
-        game_api_get_mode_active_player(),
-        game_api_get_ui_edit_player(),
-        game_api_get_court_template_player(),
-    };
-    for (int i = 0; i < 4; i++) {
-        void *t = targets[i];
-        if (!t || t == ud_player) {
-            continue;
-        }
-        bool dup = false;
-        for (int j = 0; j < i; j++) {
-            if (targets[j] == t) {
-                dup = true;
-                break;
-            }
-        }
-        if (!dup) {
-            sync_acc_shoes_to_player(ud_player, t, true, true);
-        }
+    void *mp_roster = game_api_get_myplayer();
+    if (mp_roster && mp_roster != ud_player) {
+        sync_acc_shoes_to_player(ud_player, mp_roster, true, true);
     }
+    sync_gear_to_other_targets(ud_player, mp_roster, ud_player, true, true);
+
     typedef void (*FlushRenderUpdatesFn)(void);
     FlushRenderUpdatesFn flush_updates =
         (FlushRenderUpdatesFn)(void *)game_va(VA_FLUSH_RENDER_UPDATES);
     flush_updates();
 }
 
+static bool is_myplayer_source(const void *src_player, const void *ud_player, const void *mp_roster) {
+    if (!src_player) {
+        return false;
+    }
+    if (src_player == ud_player || src_player == mp_roster ||
+        src_player == g_last_created_mode_player) {
+        return true;
+    }
+    const void *ref = ud_player ? ud_player : mp_roster;
+    return player_matches_myplayer_name(src_player, ref);
+}
+
+static void *hook_create_mode_player(void *src_player, int mode, void *arg3) {
+    tattoo_ensure_live_render_targets();
+
+    void *dst = g_orig_create_mode_player ? g_orig_create_mode_player(src_player, mode, arg3) : NULL;
+    if (!dst) {
+        return NULL;
+    }
+
+    void *ud_player = game_api_get_myplayer_userdata();
+    void *mp_roster = game_api_get_myplayer();
+    game_api_ensure_userdata_ext_ptrs(ud_player);
+
+    if (is_myplayer_source(src_player, ud_player, mp_roster)) {
+        g_last_created_mode_player = dst;
+        void *canonical = ud_player ? ud_player : src_player;
+        if (g_acc_unlocked || g_shoe_unlocked) {
+            sync_acc_shoes_to_player(canonical, dst, g_acc_unlocked, g_shoe_unlocked);
+        }
+        anim_sync_userdata_to_player(dst);
+    }
+    return dst;
+}
+
+static void hook_apply_mode_clothes_shoes(void *src_player, void *dst_player, int mode) {
+    tattoo_ensure_live_render_targets();
+
+    if (g_orig_apply_mode_clothes_shoes) {
+        g_orig_apply_mode_clothes_shoes(src_player, dst_player, mode);
+    }
+    if (!dst_player) {
+        return;
+    }
+
+    void *ud_player = game_api_get_myplayer_userdata();
+    void *mp_roster = game_api_get_myplayer();
+    game_api_ensure_userdata_ext_ptrs(ud_player);
+
+    if (is_myplayer_source(src_player, ud_player, mp_roster)) {
+        g_last_mode_dst_player = dst_player;
+        void *canonical = ud_player ? ud_player : src_player;
+        if (g_acc_unlocked || g_shoe_unlocked) {
+            sync_acc_shoes_to_player(canonical, dst_player, g_acc_unlocked, g_shoe_unlocked);
+            void *sc0 = game_api_get_static_court_player(0);
+            if (sc0 && sc0 != dst_player && player_matches_myplayer_name(sc0, canonical)) {
+                sync_acc_shoes_to_player(canonical, sc0, g_acc_unlocked, g_shoe_unlocked);
+            }
+            void *sc1 = game_api_get_static_court_player(1);
+            if (sc1 && sc1 != dst_player && player_matches_myplayer_name(sc1, canonical)) {
+                sync_acc_shoes_to_player(canonical, sc1, g_acc_unlocked, g_shoe_unlocked);
+            }
+        }
+        anim_sync_userdata_to_player(dst_player);
+
+        static LONG s_sync_log_count = 0;
+        LONG n = InterlockedIncrement(&s_sync_log_count);
+        if (n <= 12 && game_api_is_readable(dst_player, 0x300)) {
+            const uint8_t *dp = (const uint8_t *)dst_player;
+            mod_ipc_log("[acc_shoes] ApplyModeClothesAndShoes synced mode=%d dst=0x%llx +138=0x%08x +13c=0x%08x +124=0x%08x +2e8=0x%08x",
+                        mode,
+                        (unsigned long long)(uintptr_t)dst_player,
+                        *(const uint32_t *)(dp + 0x138),
+                        *(const uint32_t *)(dp + 0x13c),
+                        *(const uint32_t *)(dp + 0x124),
+                        *(const uint32_t *)(dp + 0x2e8));
+        }
+    }
+}
+
 static void __cdecl hook_enter_mycourt_appearance(void *player, int flag) {
+    tattoo_ensure_live_render_targets();
     void *ud_player = game_api_get_myplayer_userdata();
     game_api_ensure_userdata_ext_ptrs(ud_player);
     if (ud_player) {
         if (g_acc_unlocked || g_shoe_unlocked) {
             sync_acc_shoes_to_player(ud_player, player, g_acc_unlocked, g_shoe_unlocked);
-            void *court_mp = game_api_get_court_template_player();
-            if (court_mp && court_mp != player && court_mp != ud_player) {
-                sync_acc_shoes_to_player(ud_player, court_mp, g_acc_unlocked, g_shoe_unlocked);
-            }
-            void *ui_mp = game_api_get_ui_edit_player();
-            if (ui_mp && ui_mp != player && ui_mp != ud_player) {
-                sync_acc_shoes_to_player(ud_player, ui_mp, g_acc_unlocked, g_shoe_unlocked);
-            }
+            sync_gear_to_other_targets(ud_player, game_api_get_myplayer(), ud_player,
+                                       g_acc_unlocked, g_shoe_unlocked);
         }
     }
     anim_sync_userdata_to_player(player);
@@ -936,11 +1073,30 @@ void acc_shoes_install_mycourt_hook(void) {
     if (g_mycourt_hook_installed) {
         return;
     }
+    bool ok = true;
+    if (mem_patch_func_detour(game_va(VA_CREATE_MODE_PLAYER),
+                              kCreateModePlayerPrologue,
+                              sizeof(kCreateModePlayerPrologue),
+                              (void *)hook_create_mode_player,
+                              (void **)&g_orig_create_mode_player,
+                              "CreateModePlayer") != 0) {
+        ok = false;
+    }
+    if (mem_patch_func_detour(game_va(VA_APPLY_MODE_CLOTHES_SHOES),
+                              kApplyModeClothesPrologue,
+                              sizeof(kApplyModeClothesPrologue),
+                              (void *)hook_apply_mode_clothes_shoes,
+                              (void **)&g_orig_apply_mode_clothes_shoes,
+                              "ApplyModeClothesAndShoes") != 0) {
+        ok = false;
+    }
     if (mem_patch_call_detour(game_va(VA_ENTER_MYCOURT_CALL_5818B0),
                               kEnterMyCourtCallOrig,
                               (void *)hook_enter_mycourt_appearance,
                               "EnterMyCourtAppearance") != 0) {
-        return;
+        ok = false;
     }
-    g_mycourt_hook_installed = true;
+    if (ok) {
+        g_mycourt_hook_installed = true;
+    }
 }

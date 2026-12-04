@@ -399,7 +399,10 @@ class TestWebUI(unittest.TestCase):
             )
             real_client = IPCClient(ipc_dir)
 
+            sent_ss_cmds: list[str] = []
+
             def fake_send_command(cmd: str, payload: dict | None = None, timeout_sec: float = 5.0) -> dict:
+                sent_ss_cmds.append(cmd)
                 if cmd == "anim_get":
                     return {
                         "ok": True,
@@ -435,17 +438,26 @@ class TestWebUI(unittest.TestCase):
                     # Superstar Packs tab & API
                     self.assertIn('data-tab="superstars"', html)
                     self.assertIn("superstar-grid", html)
+                    self.assertNotIn('id="superstar-include-tattoos" type="checkbox" checked', html)
                     code, ss_res = self._request(base_url, "GET", "/api/superstars")
                     self.assertEqual(code, 200)
                     self.assertEqual(len(ss_res["packs"]), 10)
 
-                    code, apply_full = self._request(base_url, "POST", "/api/superstars/apply", {"id": "kobe_bryant"})
+                    sent_ss_cmds.clear()
+                    code, apply_full = self._request(
+                        base_url,
+                        "POST",
+                        "/api/superstars/apply",
+                        {"id": "michael_jordan", "include_tattoos": True},
+                    )
                     self.assertEqual(code, 200)
                     self.assertEqual(apply_full["applied_animations"], 70)
                     self.assertGreater(apply_full["applied_accessories"], 0)
                     self.assertEqual(apply_full["applied_shoes"], 2)
                     self.assertEqual(apply_full["applied_tattoos"], 0)
+                    self.assertNotIn("tattoo_clear", sent_ss_cmds)
 
+                    sent_ss_cmds.clear()
                     code, apply_tat = self._request(
                         base_url,
                         "POST",
@@ -455,6 +467,7 @@ class TestWebUI(unittest.TestCase):
                     self.assertEqual(code, 200)
                     self.assertEqual(apply_tat["applied_animations"], 70)
                     self.assertEqual(apply_tat["applied_tattoos"], 4)
+                    self.assertIn("tattoo_clear", sent_ss_cmds)
 
                     code, apply_anim = self._request(
                         base_url,

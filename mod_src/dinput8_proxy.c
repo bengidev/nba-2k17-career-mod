@@ -46,6 +46,7 @@ static BOOL WINAPI hook_PeekMessageA(
     static volatile LONG s_in_dispatch = 0;
     if (InterlockedCompareExchange(&s_in_dispatch, 1, 0) == 0) {
         if (InterlockedCompareExchange(&g_stop_worker, 0, 0) == 0 && game_api_is_main_thread()) {
+            tattoo_ensure_live_render_targets();
             mod_ipc_run_pending_main_actions();
         }
         InterlockedExchange(&s_in_dispatch, 0);
@@ -150,7 +151,8 @@ static void apply_startup_patches(const ModConfig *cfg) {
     tattoo_apply_startup_patches(cfg->unlock_tattoos_menu);
     career_menus_apply_startup_patch(cfg->unlock_career_menus);
     anim_apply_startup_patch(cfg->unlock_animations);
-    (void)acc_shoes_install_mycourt_hook();
+    tattoo_install_hooks();
+    acc_shoes_install_mycourt_hook();
 
     HMODULE user32 = GetModuleHandleA("USER32.dll");
     PeekMessageA_t real_peek =

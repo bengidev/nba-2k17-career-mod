@@ -73,6 +73,12 @@ void *game_api_get_mode_active_player(void);
 void *game_api_get_court_template_player(void);
 
 /*
+ * Return one of the two static court PLAYERDATA copies (slot 0: 0x146a06008, slot 1: 0x146a064d0)
+ * populated by 0x140b2ce30 during MyCOURT initialization, or NULL if unreadable.
+ */
+void *game_api_get_static_court_player(int slot);
+
+/*
  * Ensure embedded UserData+0x118 sub-struct pointers (+0x80/+0x88/+0x90/+0xc8) are
  * linked to their inline USERDATA blocks (+0x460/+0x628/+0x864/+0x6ac) when NULL.
  */

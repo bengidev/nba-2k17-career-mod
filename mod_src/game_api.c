@@ -19,6 +19,8 @@
 #define VA_UI_EDIT_PLAYER_PTR   0x149515ea0ULL
 #define VA_MODE_MGR_PTR         0x149516e08ULL
 #define VA_COURT_TEMPLATE_PTR   0x149517950ULL
+#define VA_STATIC_COURT_P0      0x146a06008ULL
+#define VA_STATIC_COURT_P1      0x146a064d0ULL
 #define PLAYERDATA_SIZE         0x460u
 #define USERDATA_PLAYERDATA_OFF 0x118u
 
@@ -201,6 +203,15 @@ void *game_api_get_court_template_player(void) {
         return NULL;
     }
     void *p = *(void *const *)slot;
+    return game_api_is_readable(p, PLAYERDATA_SIZE) ? p : NULL;
+}
+
+void *game_api_get_static_court_player(int slot) {
+    uint64_t va = (slot == 0) ? VA_STATIC_COURT_P0 : (slot == 1 ? VA_STATIC_COURT_P1 : 0ULL);
+    if (va == 0ULL) {
+        return NULL;
+    }
+    void *p = (void *)game_va(va);
     return game_api_is_readable(p, PLAYERDATA_SIZE) ? p : NULL;
 }
 

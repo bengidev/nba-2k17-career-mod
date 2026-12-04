@@ -966,12 +966,13 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                     return _ipc_error_status(err), {"ok": False, "error": f"shoe_{side}: {err}"}
                 n_shoe += 1
 
-        if include_tattoos:
+        pack_tattoos = pack.get("tattoos", ())
+        if include_tattoos and pack_tattoos:
             resp = client.send_command("tattoo_clear")
             if not resp.get("ok"):
                 err = str(resp.get("error", "tattoo_clear_failed"))
                 return _ipc_error_status(err), {"ok": False, "error": f"tattoo_clear: {err}"}
-            for tat in pack.get("tattoos", ()):
+            for tat in pack_tattoos:
                 payload = {
                     "zone": resolve_tattoo_zone(tat["zone"]),
                     "tattoo_id": int(tat["tattoo_id"]),
@@ -1509,8 +1510,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         </div>
         <div class="row" style="gap: 14px;">
           <label class="row" style="font-size: 12px; color: var(--muted); cursor: pointer;">
-            <input id="superstar-include-tattoos" type="checkbox" checked />
-            Apply signature tattoos (replaces existing)
+            <input id="superstar-include-tattoos" type="checkbox" />
+            Apply signature tattoos (when pack includes tattoos)
           </label>
           <input id="superstar-search" type="text" placeholder="Filter superstar, role, or shoe..." style="min-width: 240px;" />
         </div>

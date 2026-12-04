@@ -32,4 +32,17 @@ int mem_patch_iat(uintptr_t iat_slot_va, void *hook_fn, void **orig_out, const c
  */
 int mem_patch_call_detour(uintptr_t call_site_va, const uint8_t *orig_5, void *target_fn, const char *name);
 
+/*
+ * Install a function-entry `jmp rel32` detour at `func_va` (verifying `orig_prologue` of
+ * `prologue_len` bytes, 5..16 bytes with no RIP-relative operands), writing the callable
+ * original-function trampoline into `*trampoline_out`.
+ * Returns 0 on success, -1 on failure.
+ */
+int mem_patch_func_detour(uintptr_t func_va,
+                          const uint8_t *orig_prologue,
+                          size_t prologue_len,
+                          void *hook_fn,
+                          void **trampoline_out,
+                          const char *name);
+
 #endif /* MEM_PATCH_H */

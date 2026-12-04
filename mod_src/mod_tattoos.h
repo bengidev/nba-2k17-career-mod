@@ -48,5 +48,7 @@ void tattoo_handle_clear(char *out_json, size_t out_sz);
 bool tattoo_dump_catalog(const char *catalog_path);
 void tattoo_refresh_on_main_thread(void);
 void tattoo_sync_on_mycourt_entry(void);
+void tattoo_ensure_live_render_targets(void);
+void tattoo_install_hooks(void);
 
 #endif /* MOD_TATTOOS_H */

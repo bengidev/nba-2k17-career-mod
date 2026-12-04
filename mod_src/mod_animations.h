@@ -52,5 +52,7 @@ void anim_handle_copy(int from_index, const char *category, char *out_json, size
  * Returns true on success.
  */
 bool anim_dump_catalog(const char *catalog_path);
+void anim_sync_userdata_to_player(void *dst_player);
+void anim_refresh_on_main_thread(void);
 
 #endif /* MOD_ANIMATIONS_H */

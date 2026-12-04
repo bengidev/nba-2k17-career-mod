@@ -921,20 +921,25 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
         include_animations = body.get("include_animations", True)
         include_accessories = body.get("include_accessories", True)
         include_shoes = body.get("include_shoes", True)
+        include_tattoos = body.get("include_tattoos", False)
         for flag_name, flag_val in (
             ("include_animations", include_animations),
             ("include_accessories", include_accessories),
             ("include_shoes", include_shoes),
+            ("include_tattoos", include_tattoos),
         ):
             if not isinstance(flag_val, bool):
                 raise ValueError(f"Invalid {flag_name!r}: expected boolean")
-        if not (include_animations or include_accessories or include_shoes):
-            raise ValueError("At least one of include_animations, include_accessories, include_shoes must be true")
+        if not (include_animations or include_accessories or include_shoes or include_tattoos):
+            raise ValueError(
+                "At least one of include_animations, include_accessories, include_shoes, include_tattoos must be true"
+            )
 
         client = self._client()
         n_anim = 0
         n_acc = 0
         n_shoe = 0
+        n_tat = 0
 
         if include_animations:
             for slot, val in pack["animations"].items():
@@ -961,6 +966,26 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                     return _ipc_error_status(err), {"ok": False, "error": f"shoe_{side}: {err}"}
                 n_shoe += 1
 
+        if include_tattoos:
+            resp = client.send_command("tattoo_clear")
+            if not resp.get("ok"):
+                err = str(resp.get("error", "tattoo_clear_failed"))
+                return _ipc_error_status(err), {"ok": False, "error": f"tattoo_clear: {err}"}
+            for tat in pack.get("tattoos", ()):
+                payload = {
+                    "zone": resolve_tattoo_zone(tat["zone"]),
+                    "tattoo_id": int(tat["tattoo_id"]),
+                    "x": float(tat["x"]),
+                    "y": float(tat["y"]),
+                    "scale": float(tat["scale"]),
+                    "rotation": float(tat["rotation"]),
+                }
+                resp = client.send_command("tattoo_inject", payload)
+                if not resp.get("ok"):
+                    err = str(resp.get("error", "tattoo_inject_failed"))
+                    return _ipc_error_status(err), {"ok": False, "error": f"tattoo_inject: {err}"}
+                n_tat += 1
+
         return 200, {
             "ok": True,
             "id": pack["id"],
@@ -968,6 +993,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             "applied_animations": n_anim,
             "applied_accessories": n_acc,
             "applied_shoes": n_shoe,
+            "applied_tattoos": n_tat,
             "shoe_name": pack["shoe"]["name"],
         }
 
@@ -1479,9 +1505,15 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <div class="between">
         <div>
           <h2>NBA Superstar Preset Packs (1-Click Build)</h2>
-          <div class="muted">Apply full animations, signature gear/colors, and flagship shoes in one click. Remember to save MyCAREER in-game afterward.</div>
+          <div class="muted">Apply full animations (70 slots), signature gear/colors, flagship shoes, and optional tattoos in one click. Remember to save MyCAREER in-game afterward.</div>
         </div>
-        <input id="superstar-search" type="text" placeholder="Filter superstar, role, or shoe..." style="min-width: 240px;" />
+        <div class="row" style="gap: 14px;">
+          <label class="row" style="font-size: 12px; color: var(--muted); cursor: pointer;">
+            <input id="superstar-include-tattoos" type="checkbox" checked />
+            Apply signature tattoos (replaces existing)
+          </label>
+          <input id="superstar-search" type="text" placeholder="Filter superstar, role, or shoe..." style="min-width: 240px;" />
+        </div>
       </div>
     </div>
     <div id="superstar-grid" class="superstar-grid">
@@ -1870,7 +1902,7 @@ async function loadAnimations() {
     if (banner) banner.classList.toggle('visible', Boolean(data.ram_labels_pending));
     const cats = [''].concat(data.categories || []);
     document.getElementById('anim-category-pills').innerHTML = cats.map(c =>
-      `<button class="pill ${state.animCategory === c ? 'active' : ''}" data-cat="${esc(c)}">${c ? esc(c) : 'All'}</button>`
+      `<button class="pill ${state.animCategory === c ? 'active' : ''}" data-cat="${esc(c)}">${c ? esc(c.replace(/_/g, ' ')) : 'All'}</button>`
     ).join('');
     document.querySelectorAll('#anim-category-pills .pill').forEach(p => {
       p.addEventListener('click', () => {
@@ -2252,16 +2284,20 @@ document.getElementById('superstar-grid')?.addEventListener('click', async (ev) 
   buttons.forEach(b => { b.disabled = true; });
   btn.textContent = 'Applying...';
   try {
+    const includeTattoos = Boolean(document.getElementById('superstar-include-tattoos')?.checked);
     const body = mode === 'anim'
-      ? { id: packId, include_animations: true, include_accessories: false, include_shoes: false }
-      : { id: packId, include_animations: true, include_accessories: true, include_shoes: true };
+      ? { id: packId, include_animations: true, include_accessories: false, include_shoes: false, include_tattoos: false }
+      : { id: packId, include_animations: true, include_accessories: true, include_shoes: true, include_tattoos: includeTattoos };
     const res = await api('/api/superstars/apply', 'POST', body);
     const parts = [`${res.applied_animations} anims`];
     if (res.applied_accessories) parts.push(`${res.applied_accessories} gear`);
     if (res.applied_shoes) parts.push(`${res.shoe_name}`);
+    if (res.applied_tattoos) parts.push(`${res.applied_tattoos} tattoos`);
     toast(`Applied ${res.name} (${parts.join(', ')})`, 'ok');
     if (state.animations.length) loadAnimations();
     if (state.accessories.length) loadAccessories();
+    if (state.shoes.length) loadShoes();
+    if (state.tattooCatalog.length || body.include_tattoos) loadTattoos();
   } catch (err) {
     toast('Apply failed: ' + err.message, 'err');
   } finally {

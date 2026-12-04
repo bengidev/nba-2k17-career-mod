@@ -115,19 +115,22 @@ class TestCatalogAndCli(unittest.TestCase):
                 self.assertNotIn("LeBron James", out)
 
     def test_animation_slots_match_c_table_and_validation(self):
-        self.assertEqual(len(ANIMATION_SLOTS), 44)
+        self.assertEqual(len(ANIMATION_SLOTS), 70)
         self.assertEqual(
             ANIMATION_CATEGORIES,
-            ("jumpshot", "freethrow", "dribble", "post", "layup", "dunk", "intro"),
+            ("jumpshot", "freethrow", "dribble", "post", "layup", "dunk", "intro", "park_dunk", "park", "celebration"),
         )
-        self.assertEqual(len(list_animation_slots()), 44)
+        self.assertEqual(len(list_animation_slots()), 70)
         self.assertEqual(len(list_animation_slots("jumpshot")), 4)
         self.assertEqual(len(list_animation_slots("freethrow")), 1)
         self.assertEqual(len(list_animation_slots("dribble")), 13)
         self.assertEqual(len(list_animation_slots("post")), 5)
         self.assertEqual(len(list_animation_slots("layup")), 1)
         self.assertEqual(len(list_animation_slots("dunk")), 15)
+        self.assertEqual(len(list_animation_slots("park_dunk")), 7)
         self.assertEqual(len(list_animation_slots("intro")), 5)
+        self.assertEqual(len(list_animation_slots("park")), 15)
+        self.assertEqual(len(list_animation_slots("celebration")), 4)
 
         expected_bounds = {
             "shot_timing": 4,
@@ -155,9 +158,17 @@ class TestCatalogAndCli(unittest.TestCase):
             "post_protect_jumper": 2,
             "layup": 21,
             **{f"dunk_{i}": 92 for i in range(1, 16)},
+            **{f"park_dunk_{i}": 92 for i in range(1, 8)},
             "pregame_intro_1": 81,
             "pregame_intro_2": 81,
             "jumpball_stand": 30,
+            **{f"flashy_pass_{i}": 7 for i in range(1, 8)},
+            "park_walk": 101,
+            "park_jog": 45,
+            "park_flop": 20,
+            "jumpshot_landing": 28,
+            **{f"park_idle_{i}": 81 for i in range(1, 5)},
+            **{f"postgame_celeb_{i}": 362 for i in range(1, 5)},
             "best_hand": 1,
             "best_dunk_hand": 1,
         }

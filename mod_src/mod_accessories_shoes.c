@@ -1,7 +1,9 @@
 #include "mod_accessories_shoes.h"
 #include "game_api.h"
 #include "mem_patch.h"
+#include "mod_animations.h"
 #include "mod_ipc.h"
+#include "mod_tattoos.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -32,12 +34,68 @@ static const uint8_t kValidateClothesPatched[5] = { 0xc3, 0x90, 0x90, 0x90, 0x90
  * Original: e8 e3 ce 20 00 (call ...)
  * Patched:  e9 2f 03 00 00 (jmp +0x32f)
  */
-#define VA_NAVMENU_OFFLINE_GATE 0x1407a9528ULL
+#define VA_NAVMENU_OFFLINE_GATE        0x1407a9528ULL
 static const uint8_t kNavMenuOfflineGateOrig[5]    = { 0xe8, 0xe3, 0xce, 0x20, 0x00 };
 static const uint8_t kNavMenuOfflineGatePatched[5] = { 0xe9, 0x2f, 0x03, 0x00, 0x00 };
 
+#define VA_CREATE_MODE_MASK_138        0x14070567dULL
+#define VA_CREATE_MODE_CLEAR_ACC       0x140705ac8ULL
+#define VA_RUNTIME_ACC_SYNC_MYCOURT_JE 0x140b164baULL
+#define VA_ENTER_MYCOURT_CALL_5818B0   0x140bc625aULL
+#define VA_UPDATE_PLAYER_GEOM          0x1405818b0ULL
+#define VA_COPY_ACC_SLOTS              0x1405732e0ULL
+#define VA_FLUSH_RENDER_UPDATES        0x140bd2440ULL
+
+static const uint8_t kCreateModeMaskOrig[3]          = { 0x83, 0xe0, 0x0e };
+static const uint8_t kCreateModeMaskPatched[3]       = { 0x90, 0x90, 0x90 };
+static const uint8_t kCreateModeClearAccOrig[5]      = { 0xe8, 0x73, 0xd6, 0xe6, 0xff };
+static const uint8_t kCreateModeClearAccPatched[5]   = { 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kRuntimeAccSyncMyCourtOrig[6]   = { 0x0f, 0x84, 0x9a, 0x00, 0x00, 0x00 };
+static const uint8_t kRuntimeAccSyncMyCourtPatched[6]= { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kEnterMyCourtCallOrig[5]        = { 0xe8, 0x51, 0xb6, 0x9b, 0xff };
+
 static bool g_acc_unlocked = false;
 static bool g_shoe_unlocked = false;
+static bool g_mycourt_hook_installed = false;
+
+static bool sync_acc_mycourt_patches(void) {
+    if (g_acc_unlocked) {
+        if (mem_patch_apply(game_va(VA_CREATE_MODE_MASK_138),
+                            kCreateModeMaskOrig, kCreateModeMaskPatched,
+                            sizeof(kCreateModeMaskOrig), "CreateModeMask138") != 0) {
+            return false;
+        }
+        if (mem_patch_apply(game_va(VA_CREATE_MODE_CLEAR_ACC),
+                            kCreateModeClearAccOrig, kCreateModeClearAccPatched,
+                            sizeof(kCreateModeClearAccOrig), "CreateModeClearAcc") != 0) {
+            return false;
+        }
+        if (mem_patch_apply(game_va(VA_RUNTIME_ACC_SYNC_MYCOURT_JE),
+                            kRuntimeAccSyncMyCourtOrig, kRuntimeAccSyncMyCourtPatched,
+                            sizeof(kRuntimeAccSyncMyCourtOrig), "RuntimeAccSyncMyCourt") != 0) {
+            return false;
+        }
+        return true;
+    } else {
+        bool ok = true;
+        if (mem_patch_revert(game_va(VA_CREATE_MODE_MASK_138),
+                             kCreateModeMaskOrig, kCreateModeMaskPatched,
+                             sizeof(kCreateModeMaskOrig), "CreateModeMask138") != 0) {
+            ok = false;
+        }
+        if (mem_patch_revert(game_va(VA_CREATE_MODE_CLEAR_ACC),
+                             kCreateModeClearAccOrig, kCreateModeClearAccPatched,
+                             sizeof(kCreateModeClearAccOrig), "CreateModeClearAcc") != 0) {
+            ok = false;
+        }
+        if (mem_patch_revert(game_va(VA_RUNTIME_ACC_SYNC_MYCOURT_JE),
+                             kRuntimeAccSyncMyCourtOrig, kRuntimeAccSyncMyCourtPatched,
+                             sizeof(kRuntimeAccSyncMyCourtOrig), "RuntimeAccSyncMyCourt") != 0) {
+            ok = false;
+        }
+        return ok;
+    }
+}
 
 static bool sync_validate_clothes_patch(void) {
     if (g_acc_unlocked || g_shoe_unlocked) {
@@ -55,13 +113,16 @@ void acc_shoes_apply_startup_patches(bool unlock_acc, bool unlock_shoes) {
     g_acc_unlocked = unlock_acc;
     g_shoe_unlocked = unlock_shoes;
     (void)sync_validate_clothes_patch();
+    (void)sync_acc_mycourt_patches();
 }
 
 bool acc_set_unlock(bool enable) {
     bool prev = g_acc_unlocked;
     g_acc_unlocked = enable;
-    if (!sync_validate_clothes_patch()) {
+    if (!sync_validate_clothes_patch() || !sync_acc_mycourt_patches()) {
         g_acc_unlocked = prev;
+        (void)sync_validate_clothes_patch();
+        (void)sync_acc_mycourt_patches();
         return false;
     }
     return true;
@@ -297,6 +358,38 @@ void acc_handle_get(const char *slot, char *out_json, size_t out_sz) {
     snprintf(out_json + pos, out_sz - pos, "}}\n");
 }
 
+void acc_shoes_sync_userdata_to_player(void *dst_player);
+static void sync_acc_shoes_to_player(void *src_player, void *dst_player,
+                                     bool sync_acc, bool sync_shoes);
+
+static void sync_gear_to_other_targets(void *src_player, void *mp, void *ud_mp,
+                                       bool sync_acc, bool sync_shoes) {
+    if (!src_player) {
+        return;
+    }
+    void *others[3] = {
+        game_api_get_mode_active_player(),
+        game_api_get_ui_edit_player(),
+        game_api_get_court_template_player(),
+    };
+    for (int i = 0; i < 3; i++) {
+        void *t = others[i];
+        if (!t || t == src_player || t == mp || t == ud_mp) {
+            continue;
+        }
+        bool dup = false;
+        for (int j = 0; j < i; j++) {
+            if (others[j] == t) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            sync_acc_shoes_to_player(src_player, t, sync_acc, sync_shoes);
+        }
+    }
+}
+
 void acc_handle_set(const char *slot, int value, char *out_json, size_t out_sz) {
     if (!out_json || out_sz == 0) return;
 
@@ -319,6 +412,9 @@ void acc_handle_set(const char *slot, int value, char *out_json, size_t out_sz) 
         }
         if (mp_ok) write_acc_slot(mp, s, value);
         if (ud_ok) write_acc_slot(ud_mp, s, value);
+        sync_gear_to_other_targets(ud_ok ? ud_mp : mp, mp_ok ? mp : NULL, ud_ok ? ud_mp : NULL,
+                                   true, false);
+        mod_ipc_request_main_actions(MAIN_ACTION_REFRESH_GEAR);
         snprintf(out_json, out_sz,
                  "{\"ok\":true,\"slot\":\"%s\",\"value\":%d}\n", s->name, value);
         return;
@@ -334,6 +430,28 @@ void acc_handle_set(const char *slot, int value, char *out_json, size_t out_sz) 
         AccColorSetterFn fn = (AccColorSetterFn)(void *)game_va(c->setter_va);
         if (mp_ok) fn(mp, value);
         if (ud_ok) fn(ud_mp, value);
+        void *others[3] = {
+            game_api_get_mode_active_player(),
+            game_api_get_ui_edit_player(),
+            game_api_get_court_template_player(),
+        };
+        for (int i = 0; i < 3; i++) {
+            void *t = others[i];
+            if (!t || t == mp || t == ud_mp || !game_api_is_readable(t, 0x300)) {
+                continue;
+            }
+            bool dup = false;
+            for (int j = 0; j < i; j++) {
+                if (others[j] == t) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                fn(t, value);
+            }
+        }
+        mod_ipc_request_main_actions(MAIN_ACTION_REFRESH_GEAR);
         snprintf(out_json, out_sz,
                  "{\"ok\":true,\"slot\":\"%s\",\"value\":%d}\n", c->name, value);
         return;
@@ -378,6 +496,9 @@ void acc_handle_copy(int from_index, char *out_json, size_t out_sz) {
         if (ud_ok) sfn(ud_mp, cval);
         copied++;
     }
+    sync_gear_to_other_targets(ud_ok ? ud_mp : mp, mp_ok ? mp : NULL, ud_ok ? ud_mp : NULL,
+                               true, false);
+    mod_ipc_request_main_actions(MAIN_ACTION_REFRESH_GEAR);
 
     snprintf(out_json, out_sz,
              "{\"ok\":true,\"copied\":%d,\"from_index\":%d}\n", copied, from_index);
@@ -459,6 +580,10 @@ void shoe_handle_set(const char *side, int shoe_id, uint32_t custom_id, bool has
         return;
     }
 
+    sync_gear_to_other_targets(ud_ok ? ud_mp : mp, mp_ok ? mp : NULL, ud_ok ? ud_mp : NULL,
+                               false, true);
+    mod_ipc_request_main_actions(MAIN_ACTION_REFRESH_GEAR);
+
     snprintf(out_json, out_sz,
              "{\"ok\":true,\"side\":\"%s\",\"shoe_id\":%d}\n", side, shoe_id);
 }
@@ -499,6 +624,9 @@ void shoe_handle_copy(int from_index, char *out_json, size_t out_sz) {
         *(uint32_t *)(targets[t] + 0x128) = *(const uint32_t *)(sp + 0x128);
         *(uint32_t *)(targets[t] + 0x12c) = *(const uint32_t *)(sp + 0x12c);
     }
+    sync_gear_to_other_targets(ud_ok ? ud_mp : mp, mp_ok ? mp : NULL, ud_ok ? ud_mp : NULL,
+                               false, true);
+    mod_ipc_request_main_actions(MAIN_ACTION_REFRESH_GEAR);
 
     snprintf(out_json, out_sz,
              "{\"ok\":true,\"from_index\":%d}\n", from_index);
@@ -688,4 +816,131 @@ bool acc_shoes_dump_catalog(const char *catalog_path) {
         return false;
     }
     return true;
+}
+
+static void sync_acc_shoes_to_player(void *ud_player, void *dst_player,
+                                     bool sync_acc, bool sync_shoes) {
+    if (!ud_player || !dst_player || ud_player == dst_player) {
+        return;
+    }
+    if (!game_api_is_readable(ud_player, 0x300) ||
+        !game_api_is_readable(dst_player, 0x300)) {
+        return;
+    }
+
+    if (sync_acc) {
+        typedef void (*CopyAccSlotsFn)(const void *src_player, void *dst_player);
+        CopyAccSlotsFn copy_acc = (CopyAccSlotsFn)(void *)game_va(VA_COPY_ACC_SLOTS);
+        copy_acc(ud_player, dst_player);
+
+        /* RuntimeAccSync (0x140b16480) also syncs top bits of +0x1f4 / +0x2f4. */
+        uint32_t src_1f4 = *(const uint32_t *)((const uint8_t *)ud_player + 0x1f4);
+        uint32_t *dst_1f4 = (uint32_t *)((uint8_t *)dst_player + 0x1f4);
+        *dst_1f4 = (*dst_1f4 & 0x7fffffffu) | (src_1f4 & 0x80000000u);
+
+        uint32_t src_2f4 = *(const uint32_t *)((const uint8_t *)ud_player + 0x2f4);
+        uint32_t *dst_2f4 = (uint32_t *)((uint8_t *)dst_player + 0x2f4);
+        *dst_2f4 = (*dst_2f4 & 0x7fffffffu) | (src_2f4 & 0x80000000u);
+
+        /* Preserve headband, sleeve, sock & gear bitfields in +0x138..+0x148. */
+        for (size_t off = 0x138; off <= 0x148; off += sizeof(uint32_t)) {
+            *(uint32_t *)((uint8_t *)dst_player + off) =
+                *(const uint32_t *)((const uint8_t *)ud_player + off);
+        }
+    }
+
+    if (sync_shoes) {
+        *(uint32_t *)((uint8_t *)dst_player + 0x124) =
+            *(const uint32_t *)((const uint8_t *)ud_player + 0x124);
+        *(uint32_t *)((uint8_t *)dst_player + 0x128) =
+            *(const uint32_t *)((const uint8_t *)ud_player + 0x128);
+        *(uint32_t *)((uint8_t *)dst_player + 0x12c) =
+            *(const uint32_t *)((const uint8_t *)ud_player + 0x12c);
+    }
+}
+
+void acc_shoes_sync_userdata_to_player(void *dst_player) {
+    if (!dst_player) {
+        return;
+    }
+    void *ud_player = game_api_get_myplayer_userdata();
+    game_api_ensure_userdata_ext_ptrs(ud_player);
+    if (!ud_player || ud_player == dst_player) {
+        return;
+    }
+    sync_acc_shoes_to_player(ud_player, dst_player, true, true);
+}
+
+void acc_shoes_refresh_on_main_thread(void) {
+    if (!game_api_is_main_thread()) {
+        return;
+    }
+    void *ud_player = game_api_get_myplayer_userdata();
+    game_api_ensure_userdata_ext_ptrs(ud_player);
+    if (!ud_player) {
+        return;
+    }
+    void *targets[4] = {
+        game_api_get_myplayer(),
+        game_api_get_mode_active_player(),
+        game_api_get_ui_edit_player(),
+        game_api_get_court_template_player(),
+    };
+    for (int i = 0; i < 4; i++) {
+        void *t = targets[i];
+        if (!t || t == ud_player) {
+            continue;
+        }
+        bool dup = false;
+        for (int j = 0; j < i; j++) {
+            if (targets[j] == t) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            sync_acc_shoes_to_player(ud_player, t, true, true);
+        }
+    }
+    typedef void (*FlushRenderUpdatesFn)(void);
+    FlushRenderUpdatesFn flush_updates =
+        (FlushRenderUpdatesFn)(void *)game_va(VA_FLUSH_RENDER_UPDATES);
+    flush_updates();
+}
+
+static void __cdecl hook_enter_mycourt_appearance(void *player, int flag) {
+    void *ud_player = game_api_get_myplayer_userdata();
+    game_api_ensure_userdata_ext_ptrs(ud_player);
+    if (ud_player) {
+        if (g_acc_unlocked || g_shoe_unlocked) {
+            sync_acc_shoes_to_player(ud_player, player, g_acc_unlocked, g_shoe_unlocked);
+            void *court_mp = game_api_get_court_template_player();
+            if (court_mp && court_mp != player && court_mp != ud_player) {
+                sync_acc_shoes_to_player(ud_player, court_mp, g_acc_unlocked, g_shoe_unlocked);
+            }
+            void *ui_mp = game_api_get_ui_edit_player();
+            if (ui_mp && ui_mp != player && ui_mp != ud_player) {
+                sync_acc_shoes_to_player(ud_player, ui_mp, g_acc_unlocked, g_shoe_unlocked);
+            }
+        }
+    }
+    anim_sync_userdata_to_player(player);
+    tattoo_sync_on_mycourt_entry();
+
+    typedef void (*UpdatePlayerGeomFn)(void *player, int flag);
+    UpdatePlayerGeomFn orig_fn = (UpdatePlayerGeomFn)(void *)game_va(VA_UPDATE_PLAYER_GEOM);
+    orig_fn(player, flag);
+}
+
+void acc_shoes_install_mycourt_hook(void) {
+    if (g_mycourt_hook_installed) {
+        return;
+    }
+    if (mem_patch_call_detour(game_va(VA_ENTER_MYCOURT_CALL_5818B0),
+                              kEnterMyCourtCallOrig,
+                              (void *)hook_enter_mycourt_appearance,
+                              "EnterMyCourtAppearance") != 0) {
+        return;
+    }
+    g_mycourt_hook_installed = true;
 }

@@ -36,8 +36,26 @@ class TestSuperstars(unittest.TestCase):
         }
         for pack_id, expected_name in expected_releases.items():
             pack = get_superstar_pack(pack_id)
-            rel_id = pack["animations"]["shot_release"]
+            anims = pack["animations"]
+            self.assertEqual(len(anims), 70)
+            rel_id = anims["shot_release"]
             self.assertEqual(opts["shot_release"][rel_id], expected_name)
+            for key, val in anims.items():
+                if key.startswith(("dunk_", "park_dunk_")):
+                    self.assertNotEqual(val, 0, f"{pack_id}.{key} must use 92 (None) instead of 0")
+            self.assertIn(anims["park_walk"], opts["park_walk"])
+            self.assertIn(anims["park_jog"], opts["park_jog"])
+            self.assertIn(anims["park_flop"], opts["park_flop"])
+            self.assertIn(anims["jumpshot_landing"], opts["jumpshot_landing"])
+            self.assertIn(anims["park_idle_1"], opts["park_idle_1"])
+            self.assertIn(anims["flashy_pass_1"], opts["flashy_pass_1"])
+            self.assertIn(anims["postgame_celeb_1"], opts["postgame_celeb_1"])
+
+        shaq = get_superstar_pack("shaquille_oneal")
+        self.assertGreater(shaq["animations"]["rhythm_dribble"], 0)
+        self.assertGreater(shaq["animations"]["post_hook"], 0)
+        self.assertGreater(shaq["animations"]["park_dunk_1"], 0)
+        self.assertEqual(opts["dunk_1"][92], "None")
 
         with self.assertRaises(ValueError):
             get_superstar_pack("unknown_player")

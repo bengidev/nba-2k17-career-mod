@@ -168,7 +168,7 @@ class TestWebUI(unittest.TestCase):
                             anim_values[payload["slot"]] = payload["value"]
                             return {"ok": True, "slot": payload["slot"], "value": payload["value"]}
                         if cmd == "anim_copy":
-                            return {"ok": True, "copied": 44}
+                            return {"ok": True, "copied": 70}
                         if cmd == "acc_get":
                             return {"ok": True, "accessories": dict(acc_values), "colors": dict(color_values)}
                         if cmd == "acc_set":
@@ -293,7 +293,7 @@ class TestWebUI(unittest.TestCase):
                     # POST /api/animations/copy
                     code, res = self._request(base_url, "POST", "/api/animations/copy", {"from_index": 0})
                     self.assertEqual(code, 200)
-                    self.assertEqual(res["copied"], 44)
+                    self.assertEqual(res["copied"], 70)
 
                     # Presets: save -> list -> apply
                     code, res = self._request(base_url, "POST", "/api/presets/save", {"name": "curry_test"})
@@ -441,9 +441,20 @@ class TestWebUI(unittest.TestCase):
 
                     code, apply_full = self._request(base_url, "POST", "/api/superstars/apply", {"id": "kobe_bryant"})
                     self.assertEqual(code, 200)
-                    self.assertEqual(apply_full["applied_animations"], 44)
+                    self.assertEqual(apply_full["applied_animations"], 70)
                     self.assertGreater(apply_full["applied_accessories"], 0)
                     self.assertEqual(apply_full["applied_shoes"], 2)
+                    self.assertEqual(apply_full["applied_tattoos"], 0)
+
+                    code, apply_tat = self._request(
+                        base_url,
+                        "POST",
+                        "/api/superstars/apply",
+                        {"id": "lebron_james", "include_tattoos": True},
+                    )
+                    self.assertEqual(code, 200)
+                    self.assertEqual(apply_tat["applied_animations"], 70)
+                    self.assertEqual(apply_tat["applied_tattoos"], 4)
 
                     code, apply_anim = self._request(
                         base_url,
@@ -452,9 +463,10 @@ class TestWebUI(unittest.TestCase):
                         {"id": "stephen_curry", "include_accessories": False, "include_shoes": False},
                     )
                     self.assertEqual(code, 200)
-                    self.assertEqual(apply_anim["applied_animations"], 44)
+                    self.assertEqual(apply_anim["applied_animations"], 70)
                     self.assertEqual(apply_anim["applied_accessories"], 0)
                     self.assertEqual(apply_anim["applied_shoes"], 0)
+                    self.assertEqual(apply_anim["applied_tattoos"], 0)
 
                     code, _ = self._request(base_url, "POST", "/api/superstars/apply", {"id": "nonexistent"})
                     self.assertEqual(code, 400)

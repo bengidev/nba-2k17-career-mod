@@ -15,6 +15,10 @@
 #define VA_GET_USER_DATA        0x1407964d0ULL
 #define VA_USER_DATA_BASE       0x146018d40ULL
 #define VA_USER_DATA_ACTIVE     0x146177ec8ULL
+#define VA_IS_MAIN_THREAD       0x140758af0ULL
+#define VA_UI_EDIT_PLAYER_PTR   0x149515ea0ULL
+#define VA_MODE_MGR_PTR         0x149516e08ULL
+#define VA_COURT_TEMPLATE_PTR   0x149517950ULL
 #define PLAYERDATA_SIZE         0x460u
 #define USERDATA_PLAYERDATA_OFF 0x118u
 
@@ -152,6 +156,79 @@ void *game_api_get_myplayer_userdata(void) {
     }
     void *p = (uint8_t *)ud + USERDATA_PLAYERDATA_OFF;
     return game_api_is_readable(p, PLAYERDATA_SIZE) ? p : NULL;
+}
+
+bool game_api_is_main_thread(void) {
+    typedef int (*is_main_thread_fn)(void);
+    is_main_thread_fn fn = (is_main_thread_fn)game_va(VA_IS_MAIN_THREAD);
+    return fn != NULL && fn() != 0;
+}
+
+void *game_api_get_ui_edit_player(void) {
+    const void *slot = (const void *)game_va(VA_UI_EDIT_PLAYER_PTR);
+    if (!game_api_is_readable(slot, sizeof(void *))) {
+        return NULL;
+    }
+    void *p = *(void *const *)slot;
+    return game_api_is_readable(p, PLAYERDATA_SIZE) ? p : NULL;
+}
+
+void *game_api_get_mode_active_player(void) {
+    const void *mgr_slot = (const void *)game_va(VA_MODE_MGR_PTR);
+    if (!game_api_is_readable(mgr_slot, sizeof(void *))) {
+        return NULL;
+    }
+    void *mgr = *(void *const *)mgr_slot;
+    if (!game_api_is_readable(mgr, sizeof(void *))) {
+        return NULL;
+    }
+    const void *vt = *(const void *const *)mgr;
+    if (!game_api_is_readable((const uint8_t *)vt + 0x530, sizeof(void *))) {
+        return NULL;
+    }
+    typedef void *(*get_active_player_fn)(void *self);
+    get_active_player_fn fn = *(const get_active_player_fn *)((const uint8_t *)vt + 0x530);
+    if (fn == NULL) {
+        return NULL;
+    }
+    void *p = fn(mgr);
+    return game_api_is_readable(p, PLAYERDATA_SIZE) ? p : NULL;
+}
+
+void *game_api_get_court_template_player(void) {
+    const void *slot = (const void *)game_va(VA_COURT_TEMPLATE_PTR);
+    if (!game_api_is_readable(slot, sizeof(void *))) {
+        return NULL;
+    }
+    void *p = *(void *const *)slot;
+    return game_api_is_readable(p, PLAYERDATA_SIZE) ? p : NULL;
+}
+
+void game_api_ensure_userdata_ext_ptrs(void *ud_player) {
+    void *expected = game_api_get_myplayer_userdata();
+    if (ud_player == NULL || ud_player != expected) {
+        return;
+    }
+    uint8_t *base = (uint8_t *)ud_player;
+    if (!game_api_is_readable(base, 0x900)) {
+        return;
+    }
+    void **p80 = (void **)(base + 0x80);
+    void **p88 = (void **)(base + 0x88);
+    void **p90 = (void **)(base + 0x90);
+    void **pc8 = (void **)(base + 0xc8);
+    if (*p80 == NULL) {
+        *p80 = base + 0x460;
+    }
+    if (*p88 == NULL) {
+        *p88 = base + 0x628;
+    }
+    if (*p90 == NULL) {
+        *p90 = base + 0x864;
+    }
+    if (*pc8 == NULL) {
+        *pc8 = base + 0x6ac;
+    }
 }
 
 /* PLAYERDATA name offsets verified at 0x140c72769..0x140c72895 in NBA2K17.exe.bak:

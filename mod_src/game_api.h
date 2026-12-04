@@ -52,6 +52,33 @@ void *game_api_get_user_data(void);
 void *game_api_get_myplayer_userdata(void);
 
 /*
+ * Return true if called on the game's main UI/simulation thread (0x140758af0).
+ */
+bool game_api_is_main_thread(void);
+
+/*
+ * Return the active temporary UI Edit MyPLAYER copy *(void **)0x149515ea0 if readable, or NULL.
+ */
+void *game_api_get_ui_edit_player(void);
+
+/*
+ * Query [[0x149516e08]]->vtable+0x530() safely for the active mode's player copy, or NULL.
+ * Must only be called when safe (returns NULL if uninitialized or unreadable).
+ */
+void *game_api_get_mode_active_player(void);
+
+/*
+ * Return the MyCOURT template player pointer *(void **)0x149517950 if readable, or NULL.
+ */
+void *game_api_get_court_template_player(void);
+
+/*
+ * Ensure embedded UserData+0x118 sub-struct pointers (+0x80/+0x88/+0x90/+0xc8) are
+ * linked to their inline USERDATA blocks (+0x460/+0x628/+0x864/+0x6ac) when NULL.
+ */
+void game_api_ensure_userdata_ext_ptrs(void *ud_player);
+
+/*
  * Read a player's FirstName (+0x24) and LastName (+0x00) safely.
  */
 void game_api_get_player_name(const void *player,

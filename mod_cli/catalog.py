@@ -50,6 +50,14 @@ ANIMATION_SLOT_LABELS: dict[str, str] = {
     "jumpball_stand": "Jumpball Stand",
     "best_hand": "Dunk Emotion",
     "best_dunk_hand": "Chew Gum",
+    **{f"park_dunk_{i}": f"Park Dunks ({i})" for i in range(1, 8)},
+    **{f"flashy_pass_{i}": f"Flashy Passes ({i})" for i in range(1, 8)},
+    "park_walk": "Walking Around",
+    "park_jog": "Jogging Around",
+    "park_flop": "Flop",
+    "jumpshot_landing": "Jumpshot Landings",
+    **{f"park_idle_{i}": f"Standing Around ({i})" for i in range(1, 5)},
+    **{f"postgame_celeb_{i}": f"Post-Game Celebrations ({i})" for i in range(1, 5)},
 }
 
 ANIMATION_SLOTS: tuple[dict[str, Any], ...] = (
@@ -90,6 +98,17 @@ ANIMATION_SLOTS: tuple[dict[str, Any], ...] = (
     {"name": "jumpball_stand", "category": "intro", "max": 30},
     {"name": "best_hand", "category": "intro", "max": 1},
     {"name": "best_dunk_hand", "category": "intro", "max": 1},
+    # park_dunk (7)
+    *({"name": f"park_dunk_{i}", "category": "park_dunk", "max": 92} for i in range(1, 8)),
+    # park (15)
+    *({"name": f"flashy_pass_{i}", "category": "park", "max": 7} for i in range(1, 8)),
+    {"name": "park_walk", "category": "park", "max": 101},
+    {"name": "park_jog", "category": "park", "max": 45},
+    {"name": "park_flop", "category": "park", "max": 20},
+    {"name": "jumpshot_landing", "category": "park", "max": 28},
+    *({"name": f"park_idle_{i}", "category": "park", "max": 81} for i in range(1, 5)),
+    # celebration (4)
+    *({"name": f"postgame_celeb_{i}", "category": "celebration", "max": 362} for i in range(1, 5)),
 )
 
 _ANIMATION_SLOT_MAP: dict[str, dict[str, Any]] = {
@@ -698,6 +717,14 @@ _STATIC_RDATA_TABLES: dict[str, tuple[int, int]] = {
     "iso_hesitation": (0x14175A2C8, 12),
     "layup": (0x1417591F0, 22),
     **{f"dunk_{i}": (0x141759250, 93) for i in range(1, 16)},
+    **{f"park_dunk_{i}": (0x141759250, 93) for i in range(1, 8)},
+    **{f"flashy_pass_{i}": (0x14175A048, 8) for i in range(1, 8)},
+    **{f"postgame_celeb_{i}": (0x1417593D0, 363) for i in range(1, 5)},
+    **{f"park_idle_{i}": (0x141759F00, 82) for i in range(1, 5)},
+    "park_walk": (0x141759CA0, 102),
+    "park_jog": (0x141759E40, 46),
+    "park_flop": (0x141759980, 21),
+    "jumpshot_landing": (0x141758970, 29),
     "pregame_intro_1": (0x14175A500, 82),
     "pregame_intro_2": (0x14175A500, 82),
     "jumpball_stand": (0x14175A190, 31),

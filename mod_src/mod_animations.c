@@ -1,6 +1,7 @@
 #include "mod_animations.h"
 #include "game_api.h"
 #include "mem_patch.h"
+#include "mod_ipc.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -13,11 +14,12 @@ typedef const void *(*GetAnimEntryFn)(const void *bank, int value);
 typedef uint32_t (*GetFreeThrowHashFn)(int value);
 typedef const uint16_t *(*GetLocWStringFn)(const void *loc_table, uint32_t hash);
 
-#define VA_GET_ANIM_BANK    0x1410426b0ULL
-#define VA_GET_ANIM_ENTRY   0x141042fe0ULL
-#define VA_GET_FT_HASH      0x141043670ULL
-#define VA_GET_LOC_WSTRING  0x1412d8110ULL
-#define VA_LOC_STRING_TABLE 0x143ad9880ULL
+#define VA_GET_ANIM_BANK        0x1410426b0ULL
+#define VA_GET_ANIM_ENTRY       0x141042fe0ULL
+#define VA_GET_FT_HASH          0x141043670ULL
+#define VA_GET_LOC_WSTRING      0x1412d8110ULL
+#define VA_LOC_STRING_TABLE     0x143ad9880ULL
+#define VA_FLUSH_RENDER_UPDATES 0x140bd2440ULL
 
 /*
  * IsAnimationOwned at 0x140bf69a0
@@ -45,10 +47,11 @@ void anim_apply_startup_patch(bool unlock_animations) {
 }
 
 /*
- * 44 animation & dunk package slots with verified leaf getter/setter VAs
- * (plus inline bitfield for rhythm_dribble) in NBA2K17.exe.bak.
+ * All 68 CareerData+0x6a7f0..0x6a8fc animation slots plus best_hand & best_dunk_hand
+ * (70 slots total) with verified getter/setter VAs (plus inline bitfields for
+ * rhythm_dribble and jumpshot_landing) in NBA2K17.exe.bak.
  */
-static const AnimSlotDef g_anim_slots[44] = {
+static const AnimSlotDef g_anim_slots[70] = {
     /* jumpshot (4) */
     { "shot_timing",         "jumpshot",    4, 0x14017d110ULL, 0x1404e35e0ULL, 0x6a86cu },
     { "shot_release",        "jumpshot",  218, 0x14017c460ULL, 0x1404e3590ULL, 0x6a8acu },
@@ -56,7 +59,7 @@ static const AnimSlotDef g_anim_slots[44] = {
     { "shot_contested",      "jumpshot",    3, 0x14017d0d0ULL, 0x1404e3540ULL, 0x6a8b4u },
     /* freethrow (1) */
     { "free_throw",          "freethrow", 153, 0x14017ca70ULL, 0x1404e3360ULL, 0x6a864u },
-    /* dribble (12) */
+    /* dribble (13) */
     { "shot_dribble_pullup", "dribble",    48, 0x14017d0e0ULL, 0x1404e3560ULL, 0x6a8b8u },
     { "shot_spin",           "dribble",    21, 0x14017d100ULL, 0x1404e35c0ULL, 0x6a8bcu },
     { "shot_side_hop",       "dribble",    32, 0x14017d0f0ULL, 0x1404e35a0ULL, 0x6a8c0u },
@@ -94,12 +97,41 @@ static const AnimSlotDef g_anim_slots[44] = {
     { "dunk_13",             "dunk",       92, 0x14017c980ULL, 0x1404e31e0ULL, 0x6a820u },
     { "dunk_14",             "dunk",       92, 0x14017c990ULL, 0x1404e3200ULL, 0x6a824u },
     { "dunk_15",             "dunk",       92, 0x14017c9a0ULL, 0x1404e3220ULL, 0x6a828u },
+    /* park_dunk (7) */
+    { "park_dunk_1",         "park_dunk",  92, 0x140515090ULL, 0x1405150d0ULL, 0x6a82cu },
+    { "park_dunk_2",         "park_dunk",  92, 0x140515da0ULL, 0x140515de0ULL, 0x6a830u },
+    { "park_dunk_3",         "park_dunk",  92, 0x140515e30ULL, 0x140515e70ULL, 0x6a834u },
+    { "park_dunk_4",         "park_dunk",  92, 0x140515ec0ULL, 0x140515f10ULL, 0x6a838u },
+    { "park_dunk_5",         "park_dunk",  92, 0x140515f60ULL, 0x140515fb0ULL, 0x6a83cu },
+    { "park_dunk_6",         "park_dunk",  92, 0x140516000ULL, 0x140516050ULL, 0x6a840u },
+    { "park_dunk_7",         "park_dunk",  92, 0x140515b40ULL, 0x140515b80ULL, 0x6a844u },
     /* intro (5) */
     { "pregame_intro_1",     "intro",      81, 0x14017d130ULL, 0x1404e3620ULL, 0x6a848u },
     { "pregame_intro_2",     "intro",      81, 0x14017d140ULL, 0x1404e3640ULL, 0x6a84cu },
     { "jumpball_stand",      "intro",      30, 0x14017d120ULL, 0x1404e3600ULL, 0x6a868u },
     { "best_hand",           "intro",       1, 0x14017cda0ULL, 0x1409dd3d0ULL, 0u },
     { "best_dunk_hand",      "intro",       1, 0x14017ca80ULL, 0x1409dd170ULL, 0u },
+    /* park (15) */
+    { "flashy_pass_1",       "park",        7, 0x140515390ULL, 0x1405153e0ULL, 0x6a8c4u },
+    { "flashy_pass_2",       "park",        7, 0x1405151c0ULL, 0x140515200ULL, 0x6a8c8u },
+    { "flashy_pass_3",       "park",        7, 0x140515250ULL, 0x1405152a0ULL, 0x6a8ccu },
+    { "flashy_pass_4",       "park",        7, 0x140515c70ULL, 0x140515cc0ULL, 0x6a8d0u },
+    { "flashy_pass_5",       "park",        7, 0x1405152f0ULL, 0x140515340ULL, 0x6a8d4u },
+    { "flashy_pass_6",       "park",        7, 0x140515430ULL, 0x140515480ULL, 0x6a8d8u },
+    { "flashy_pass_7",       "park",        7, 0x1405160a0ULL, 0x1405160f0ULL, 0x6a8dcu },
+    { "park_walk",           "park",      101, 0x140563350ULL, 0x140579fd0ULL, 0x6a850u },
+    { "park_jog",            "park",       45, 0x140563310ULL, 0x140579f80ULL, 0x6a854u },
+    { "park_flop",           "park",       20, 0x1405632d0ULL, 0x140579f30ULL, 0x6a858u },
+    { "jumpshot_landing",    "park",       28, 0ULL,           0ULL,           0x6a85cu },
+    { "park_idle_1",         "park",       81, 0x140515120ULL, 0x140515170ULL, 0x6a8f0u },
+    { "park_idle_2",         "park",       81, 0x140515570ULL, 0x1405155c0ULL, 0x6a8f4u },
+    { "park_idle_3",         "park",       81, 0x140515d10ULL, 0x140515d50ULL, 0x6a8f8u },
+    { "park_idle_4",         "park",       81, 0x1405154d0ULL, 0x140515520ULL, 0x6a8fcu },
+    /* celebration (4) */
+    { "postgame_celeb_1",    "celebration", 362, 0x140563090ULL, 0x140579cc0ULL, 0x6a8e0u },
+    { "postgame_celeb_2",    "celebration", 362, 0x1405630e0ULL, 0x140579d10ULL, 0x6a8e4u },
+    { "postgame_celeb_3",    "celebration", 362, 0x140563130ULL, 0x140579d60ULL, 0x6a8e8u },
+    { "postgame_celeb_4",    "celebration", 362, 0x140563180ULL, 0x140579db0ULL, 0x6a8ecu },
 };
 
 const AnimSlotDef *anim_get_slots(size_t *out_count) {
@@ -132,6 +164,19 @@ static const AnimSlotDef *find_slot(const char *slot_name) {
     return NULL;
 }
 
+static bool is_dunk_package_slot(const AnimSlotDef *def) {
+    return def != NULL &&
+           (strncmp(def->name, "dunk_", 5) == 0 || strncmp(def->name, "park_dunk_", 10) == 0);
+}
+
+static int normalize_anim_write_value(const AnimSlotDef *def, int value) {
+    /* NBA 2K17 SetAnimSlot (0x140bc2e7e) maps both 0 and 92 (0x5c) to 92 ("None"). */
+    if (is_dunk_package_slot(def) && value == 0) {
+        return 92;
+    }
+    return value;
+}
+
 static int read_anim_slot_player(const void *player, const AnimSlotDef *def) {
     if (player == NULL) {
         return 0;
@@ -145,6 +190,11 @@ static int read_anim_slot_player(const void *player, const AnimSlotDef *def) {
         uint32_t v = *(const uint32_t *)((const uint8_t *)player + 0x2fc);
         return (int)((v >> 23) & 0x3fu);
     }
+    if (strcmp(def->name, "jumpshot_landing") == 0 &&
+        game_api_is_readable((const uint8_t *)player + 0x2bc, sizeof(uint32_t))) {
+        uint32_t v = *(const uint32_t *)((const uint8_t *)player + 0x2bc);
+        return (int)(v & 0x3fu);
+    }
     return 0;
 }
 
@@ -152,15 +202,22 @@ static void write_anim_slot_player(void *player, const AnimSlotDef *def, int val
     if (player == NULL) {
         return;
     }
+    int hw_val = normalize_anim_write_value(def, value);
     if (def->setter_va != 0) {
         AnimSetterFn setter = (AnimSetterFn)game_va(def->setter_va);
-        setter(player, value);
+        setter(player, hw_val);
         return;
     }
     if (strcmp(def->name, "rhythm_dribble") == 0 &&
         game_api_is_readable((const uint8_t *)player + 0x2fc, sizeof(uint32_t))) {
         uint32_t *ptr = (uint32_t *)((uint8_t *)player + 0x2fc);
-        *ptr = (*ptr & ~0x1f800000u) | (((uint32_t)value & 0x3fu) << 23);
+        *ptr = (*ptr & ~0x1f800000u) | (((uint32_t)hw_val & 0x3fu) << 23);
+        return;
+    }
+    if (strcmp(def->name, "jumpshot_landing") == 0 &&
+        game_api_is_readable((const uint8_t *)player + 0x2bc, sizeof(uint32_t))) {
+        uint32_t *ptr = (uint32_t *)((uint8_t *)player + 0x2bc);
+        *ptr = (*ptr & ~0x3fu) | ((uint32_t)hw_val & 0x3fu);
     }
 }
 
@@ -169,8 +226,9 @@ void anim_handle_get(const char *category, const char *slot, char *out_json, siz
         return;
     }
 
-    void *myplayer = game_api_get_myplayer();
     void *ud_player = game_api_get_myplayer_userdata();
+    game_api_ensure_userdata_ext_ptrs(ud_player);
+    void *myplayer = game_api_get_myplayer();
     void *read_p = myplayer ? myplayer : ud_player;
     if (read_p == NULL) {
         snprintf(out_json, out_sz, "{\"ok\":false,\"error\":\"myplayer_not_loaded\"}\n");
@@ -225,22 +283,152 @@ static void clear_custom_jumper_flag(void *player) {
     }
 }
 
+static void ensure_career_anims_seeded(void *career, void *src_player) {
+    if (career == NULL || src_player == NULL ||
+        !game_api_is_readable((const uint8_t *)career + 0x6a7ef, 1)) {
+        return;
+    }
+    if (*((const uint8_t *)career + 0x6a7ef) != 0) {
+        return;
+    }
+    game_api_ensure_userdata_ext_ptrs(game_api_get_myplayer_userdata());
+    size_t count = sizeof(g_anim_slots) / sizeof(g_anim_slots[0]);
+    for (size_t i = 0; i < count; i++) {
+        const AnimSlotDef *def = &g_anim_slots[i];
+        if (def->career_offset == 0 ||
+            !game_api_is_readable((const uint8_t *)career + def->career_offset, sizeof(uint32_t))) {
+            continue;
+        }
+        int cur = read_anim_slot_player(src_player, def);
+        if (cur < 0) cur = 0;
+        if (cur > def->max_val) cur = def->max_val;
+        *(uint32_t *)((uint8_t *)career + def->career_offset) = (uint32_t)cur;
+    }
+    *((uint8_t *)career + 0x6a7ef) = 1;
+}
+
 static void write_anim_slot_all(void *myplayer, void *ud_player, void *career,
                                 const AnimSlotDef *def, int value) {
-    write_anim_slot_player(myplayer, def, value);
+    int hw_val = normalize_anim_write_value(def, value);
+    game_api_ensure_userdata_ext_ptrs(ud_player != NULL ? ud_player : game_api_get_myplayer_userdata());
+    if (career != NULL && game_api_is_readable((const uint8_t *)career + 0x6a7ef, 1) &&
+        *((const uint8_t *)career + 0x6a7ef) == 0) {
+        ensure_career_anims_seeded(career, ud_player != NULL ? ud_player : myplayer);
+    }
+    write_anim_slot_player(myplayer, def, hw_val);
     if (ud_player != NULL && ud_player != myplayer) {
-        write_anim_slot_player(ud_player, def, value);
+        write_anim_slot_player(ud_player, def, hw_val);
+    }
+    void *extra_targets[3] = {
+        game_api_get_mode_active_player(),
+        game_api_get_ui_edit_player(),
+        game_api_get_court_template_player(),
+    };
+    for (int t = 0; t < 3; t++) {
+        void *ep = extra_targets[t];
+        if (!ep || ep == myplayer || ep == ud_player) {
+            continue;
+        }
+        bool dup = false;
+        for (int j = 0; j < t; j++) {
+            if (extra_targets[j] == ep) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            write_anim_slot_player(ep, def, hw_val);
+        }
     }
     if (strcmp(def->name, "shot_release") == 0) {
         clear_custom_jumper_flag(myplayer);
-        if (ud_player != myplayer) {
+        if (ud_player != NULL && ud_player != myplayer) {
             clear_custom_jumper_flag(ud_player);
         }
+        for (int t = 0; t < 3; t++) {
+            void *ep = extra_targets[t];
+            if (ep && ep != myplayer && ep != ud_player) {
+                clear_custom_jumper_flag(ep);
+            }
+        }
+    }
+    if (career != NULL && game_api_is_readable((const uint8_t *)career + 0x6a7ef, 1)) {
+        *((uint8_t *)career + 0x6a7ef) = 1;
     }
     if (career != NULL && def->career_offset != 0 &&
         game_api_is_readable((const uint8_t *)career + def->career_offset, sizeof(uint32_t))) {
-        *(uint32_t *)((uint8_t *)career + def->career_offset) = (uint32_t)value;
+        *(uint32_t *)((uint8_t *)career + def->career_offset) = (uint32_t)hw_val;
     }
+}
+
+void anim_sync_userdata_to_player(void *dst_player) {
+    if (dst_player == NULL) {
+        return;
+    }
+    void *ud_player = game_api_get_myplayer_userdata();
+    game_api_ensure_userdata_ext_ptrs(ud_player);
+    void *career = game_api_get_career_data();
+    bool career_seeded = (career != NULL &&
+                          game_api_is_readable((const uint8_t *)career + 0x6a7ef, 1) &&
+                          *((const uint8_t *)career + 0x6a7ef) != 0);
+    if (!career_seeded && (ud_player == NULL || dst_player == ud_player)) {
+        return;
+    }
+
+    size_t count = sizeof(g_anim_slots) / sizeof(g_anim_slots[0]);
+    for (size_t i = 0; i < count; i++) {
+        const AnimSlotDef *def = &g_anim_slots[i];
+        int val = -1;
+        if (career_seeded && def->career_offset != 0 &&
+            game_api_is_readable((const uint8_t *)career + def->career_offset, sizeof(uint32_t))) {
+            val = (int)(*(const uint32_t *)((const uint8_t *)career + def->career_offset));
+            val = normalize_anim_write_value(def, val);
+        } else if (ud_player != NULL && dst_player != ud_player) {
+            val = read_anim_slot_player(ud_player, def);
+        } else {
+            continue;
+        }
+        if (val < 0 || val > def->max_val) {
+            continue;
+        }
+        write_anim_slot_player(dst_player, def, val);
+        if (career_seeded && ud_player != NULL && ud_player != dst_player) {
+            write_anim_slot_player(ud_player, def, val);
+        }
+    }
+}
+
+void anim_refresh_on_main_thread(void) {
+    if (!game_api_is_main_thread()) {
+        return;
+    }
+    game_api_ensure_userdata_ext_ptrs(game_api_get_myplayer_userdata());
+    void *targets[4] = {
+        game_api_get_myplayer(),
+        game_api_get_mode_active_player(),
+        game_api_get_ui_edit_player(),
+        game_api_get_court_template_player(),
+    };
+    for (int i = 0; i < 4; i++) {
+        void *t = targets[i];
+        if (t == NULL) {
+            continue;
+        }
+        bool dup = false;
+        for (int j = 0; j < i; j++) {
+            if (targets[j] == t) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            anim_sync_userdata_to_player(t);
+        }
+    }
+    typedef void (*FlushRenderUpdatesFn)(void);
+    FlushRenderUpdatesFn flush_updates =
+        (FlushRenderUpdatesFn)(void *)game_va(VA_FLUSH_RENDER_UPDATES);
+    flush_updates();
 }
 
 void anim_handle_set(const char *slot, int value, char *out_json, size_t out_sz) {
@@ -248,8 +436,9 @@ void anim_handle_set(const char *slot, int value, char *out_json, size_t out_sz)
         return;
     }
 
-    void *myplayer = game_api_get_myplayer();
     void *ud_player = game_api_get_myplayer_userdata();
+    game_api_ensure_userdata_ext_ptrs(ud_player);
+    void *myplayer = game_api_get_myplayer();
     void *read_p = myplayer ? myplayer : ud_player;
     if (read_p == NULL) {
         snprintf(out_json, out_sz, "{\"ok\":false,\"error\":\"myplayer_not_loaded\"}\n");
@@ -267,12 +456,14 @@ void anim_handle_set(const char *slot, int value, char *out_json, size_t out_sz)
         return;
     }
 
+    int written_val = normalize_anim_write_value(def, value);
     void *career = game_api_get_career_data();
-    write_anim_slot_all(myplayer, ud_player, career, def, value);
+    write_anim_slot_all(myplayer, ud_player, career, def, written_val);
+    mod_ipc_request_main_actions(MAIN_ACTION_REFRESH_ANIMS);
 
     snprintf(out_json, out_sz,
              "{\"ok\":true,\"slot\":\"%s\",\"value\":%d}\n",
-             def->name, value);
+             def->name, written_val);
 }
 
 void anim_handle_copy(int from_index, const char *category, char *out_json, size_t out_sz) {
@@ -280,8 +471,9 @@ void anim_handle_copy(int from_index, const char *category, char *out_json, size
         return;
     }
 
-    void *myplayer = game_api_get_myplayer();
     void *ud_player = game_api_get_myplayer_userdata();
+    game_api_ensure_userdata_ext_ptrs(ud_player);
+    void *myplayer = game_api_get_myplayer();
     void *read_p = myplayer ? myplayer : ud_player;
     if (read_p == NULL) {
         snprintf(out_json, out_sz, "{\"ok\":false,\"error\":\"myplayer_not_loaded\"}\n");
@@ -308,6 +500,9 @@ void anim_handle_copy(int from_index, const char *category, char *out_json, size
             copied++;
         }
     }
+    if (copied > 0) {
+        mod_ipc_request_main_actions(MAIN_ACTION_REFRESH_ANIMS);
+    }
 
     snprintf(out_json, out_sz,
              "{\"ok\":true,\"from_index\":%d,\"copied\":%d}\n",
@@ -327,6 +522,67 @@ static int get_anim_bank_id(const char *slot_name) {
     if (strcmp(slot_name, "post_shimmy_shot") == 0)    return 0x0d;
     if (strcmp(slot_name, "post_protect_jumper") == 0) return 0x11;
     return -1;
+}
+
+static uint64_t get_anim_loc_table_va(const char *slot_name) {
+    if (strcmp(slot_name, "shot_timing") == 0)      return 0x141756558ULL;
+    if (strcmp(slot_name, "rhythm_dribble") == 0)   return 0x14175a330ULL;
+    if (strcmp(slot_name, "iso_sizeup") == 0)       return 0x14175a2f8ULL;
+    if (strcmp(slot_name, "iso_sizeup_hes") == 0)   return 0x14175a3d0ULL;
+    if (strcmp(slot_name, "iso_sizeup_bhb") == 0)   return 0x1417587b8ULL;
+    if (strcmp(slot_name, "iso_sizeup_cross") == 0) return 0x14175a420ULL;
+    if (strcmp(slot_name, "iso_sizeup_tween") == 0) return 0x14175a490ULL;
+    if (strcmp(slot_name, "iso_crossover") == 0)    return 0x14175a210ULL;
+    if (strcmp(slot_name, "iso_behindback") == 0)   return 0x14175a250ULL;
+    if (strcmp(slot_name, "iso_spin") == 0)         return 0x14175a280ULL;
+    if (strcmp(slot_name, "iso_hesitation") == 0)   return 0x14175a2c8ULL;
+    if (strcmp(slot_name, "layup") == 0)            return 0x1417591f0ULL;
+    if (strncmp(slot_name, "dunk_", 5) == 0 || strncmp(slot_name, "park_dunk_", 10) == 0) {
+        return 0x141759250ULL;
+    }
+    if (strcmp(slot_name, "pregame_intro_1") == 0 || strcmp(slot_name, "pregame_intro_2") == 0) {
+        return 0x14175a500ULL;
+    }
+    if (strcmp(slot_name, "jumpball_stand") == 0)   return 0x14175a190ULL;
+    if (strncmp(slot_name, "flashy_pass_", 12) == 0) return 0x14175a048ULL;
+    if (strncmp(slot_name, "postgame_celeb_", 15) == 0) return 0x1417593d0ULL;
+    if (strncmp(slot_name, "park_idle_", 10) == 0)  return 0x141759f00ULL;
+    if (strcmp(slot_name, "park_walk") == 0)        return 0x141759ca0ULL;
+    if (strcmp(slot_name, "park_jog") == 0)         return 0x141759e40ULL;
+    if (strcmp(slot_name, "park_flop") == 0)        return 0x141759980ULL;
+    if (strcmp(slot_name, "jumpshot_landing") == 0) return 0x141758970ULL;
+    return 0ULL;
+}
+
+static uint32_t get_anim_option_hash(const char *slot_name, int value,
+                                     const void *bank, bool is_ft,
+                                     GetAnimEntryFn get_anim_entry,
+                                     GetFreeThrowHashFn get_ft_hash) {
+    if (bank != NULL) {
+        const void *entry = get_anim_entry(bank, value);
+        if (entry != NULL && game_api_is_readable(entry, 8)) {
+            return *(const uint32_t *)((const uint8_t *)entry + 4);
+        }
+        return 0u;
+    }
+    if (is_ft) {
+        return get_ft_hash(value);
+    }
+    uint64_t tbl_va = get_anim_loc_table_va(slot_name);
+    if (tbl_va != 0ULL) {
+        const uint32_t *tbl = (const uint32_t *)game_va(tbl_va);
+        if (game_api_is_readable(&tbl[value], sizeof(uint32_t))) {
+            return tbl[value];
+        }
+        return 0u;
+    }
+    if (strcmp(slot_name, "best_hand") == 0) {
+        return (value == 0) ? 0x28035539u : (value == 1 ? 0x614D882Du : 0u);
+    }
+    if (strcmp(slot_name, "best_dunk_hand") == 0) {
+        return (value == 0) ? 0x5AD2306Au : (value == 1 ? 0x47658AC1u : 0u);
+    }
+    return 0u;
 }
 
 static bool wstr_to_json_escaped_utf8(const uint16_t *wstr, char *out, size_t out_sz) {
@@ -408,45 +664,42 @@ bool anim_dump_catalog(const char *catalog_path) {
 
         int bank_id = get_anim_bank_id(def->name);
         bool is_ft = (strcmp(def->name, "free_throw") == 0);
-        if (bank_id >= 0 || is_ft) {
-            const void *bank = (bank_id >= 0) ? get_anim_bank(bank_id) : NULL;
-            if (is_ft || (bank != NULL && game_api_is_readable(bank, 0x38))) {
-                bool wrote_header = false;
-                bool first_opt = true;
-                for (int v = 0; ok && v <= def->max_val; v++) {
-                    uint32_t hash = 0;
-                    if (is_ft) {
-                        hash = get_ft_hash(v);
-                    } else {
-                        const void *entry = get_anim_entry(bank, v);
-                        if (entry != NULL && game_api_is_readable(entry, 8)) {
-                            hash = *(const uint32_t *)((const uint8_t *)entry + 4);
-                        }
-                    }
-                    if (hash == 0) {
-                        continue;
-                    }
-                    const uint16_t *wstr = get_loc_wstring(loc_table, hash);
-                    char esc_label[512];
-                    if (wstr_to_json_escaped_utf8(wstr, esc_label, sizeof(esc_label))) {
-                        if (!wrote_header) {
-                            if (fprintf(f, ",\"options\":{") < 0) {
-                                ok = false;
-                                break;
-                            }
-                            wrote_header = true;
-                        }
-                        if (fprintf(f, "%s\"%d\":\"%s\"",
-                                    first_opt ? "" : ",", v, esc_label) < 0) {
+        const void *bank = (bank_id >= 0) ? get_anim_bank(bank_id) : NULL;
+        if (bank != NULL && !game_api_is_readable(bank, 0x38)) {
+            bank = NULL;
+        }
+        if (bank_id < 0 || bank != NULL) {
+            bool wrote_header = false;
+            bool first_opt = true;
+            for (int v = 0; ok && v <= def->max_val; v++) {
+                uint32_t hash = get_anim_option_hash(def->name, v, bank, is_ft,
+                                                     get_anim_entry, get_ft_hash);
+                const uint16_t *wstr = (hash != 0u) ? get_loc_wstring(loc_table, hash) : NULL;
+                char esc_label[512];
+                bool has_label = (wstr != NULL &&
+                                  wstr_to_json_escaped_utf8(wstr, esc_label, sizeof(esc_label)));
+                if (!has_label && is_dunk_package_slot(def) && v == 92) {
+                    snprintf(esc_label, sizeof(esc_label), "None");
+                    has_label = true;
+                }
+                if (has_label) {
+                    if (!wrote_header) {
+                        if (fprintf(f, ",\"options\":{") < 0) {
                             ok = false;
                             break;
                         }
-                        first_opt = false;
+                        wrote_header = true;
                     }
+                    if (fprintf(f, "%s\"%d\":\"%s\"",
+                                first_opt ? "" : ",", v, esc_label) < 0) {
+                        ok = false;
+                        break;
+                    }
+                    first_opt = false;
                 }
-                if (ok && wrote_header && fprintf(f, "}") < 0) {
-                    ok = false;
-                }
+            }
+            if (ok && wrote_header && fprintf(f, "}") < 0) {
+                ok = false;
             }
         }
 

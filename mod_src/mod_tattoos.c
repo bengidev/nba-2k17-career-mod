@@ -30,13 +30,18 @@
 #define VA_TATTOO_SET_POS    0x140798040ULL
 #define VA_TATTOO_SET_ROT    0x1407980d0ULL
 #define VA_TATTOO_SET_SCALE  0x140798160ULL
-#define VA_TATTOO_GET_IFF    0x140a6b7a0ULL
-#define VA_TATTOO_MARK_DIRTY 0x140797950ULL
+#define VA_TATTOO_GET_IFF         0x140a6b7a0ULL
+#define VA_TATTOO_MARK_DIRTY      0x140797950ULL
+#define VA_CLEAR_TATTOO_CACHE     0x1409a8a20ULL
+#define VA_REBUILD_TATTOO_TEXTURE 0x1409a8a50ULL
+#define VA_REBUILD_TATTOO_OFFLINE 0x1409a8b69ULL
 
-/* Verified offline tattoo menu gate patch (zero conflict with currency patches) */
+/* Verified offline tattoo menu & rebuild gate patches (zero conflict with currency patches) */
 #define VA_TATTOO_MENU_GATE  0x140d273bcULL
-static const uint8_t kTattooMenuGateOrig[6]    = { 0x0f, 0x85, 0x17, 0x01, 0x00, 0x00 };
-static const uint8_t kTattooMenuGatePatched[6] = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kTattooMenuGateOrig[6]       = { 0x0f, 0x85, 0x17, 0x01, 0x00, 0x00 };
+static const uint8_t kTattooMenuGatePatched[6]    = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
+static const uint8_t kRebuildTattooOfflineOrig[2] = { 0x75, 0x18 };
+static const uint8_t kRebuildTattooOfflinePatch[2]= { 0xeb, 0x18 };
 
 /* Optional minimal owned-tattoo spoof inside ONLINE_STORE_INV_ARR */
 #define VA_ONLINE_STORE_INV_ARR   0x143c03130ULL
@@ -58,8 +63,11 @@ typedef void (*TattooSetRotFn)(void *slot, float rot);
 typedef void (*TattooSetScaleFn)(void *slot, float sx, float sy);
 typedef const uint16_t *(*TattooGetIffFn)(int tattoo_id);
 typedef void (*TattooMarkDirtyFn)(void *user_data, int dirty);
+typedef void (*ClearTattooCacheFn)(void);
+typedef void (*RebuildTattooTextureFn)(int flags);
 
 static bool g_spoofed_owned_tattoos = false;
+static bool g_tattoos_unlocked = false;
 
 static void json_escape_str(const char *src, char *dst, size_t dst_sz) {
     if (!dst || dst_sz == 0) {
@@ -192,16 +200,29 @@ bool tattoo_set_unlock(bool enable) {
                             sizeof(kTattooMenuGateOrig), "TattooMenuGate") != 0) {
             return false;
         }
+        if (mem_patch_apply(game_va(VA_REBUILD_TATTOO_OFFLINE),
+                            kRebuildTattooOfflineOrig, kRebuildTattooOfflinePatch,
+                            sizeof(kRebuildTattooOfflineOrig), "RebuildTattooOffline") != 0) {
+            return false;
+        }
         apply_owned_tattoo_spoof_if_empty();
+        g_tattoos_unlocked = true;
         return true;
     } else {
+        bool ok = true;
         if (mem_patch_revert(game_va(VA_TATTOO_MENU_GATE),
                              kTattooMenuGateOrig, kTattooMenuGatePatched,
                              sizeof(kTattooMenuGateOrig), "TattooMenuGate") != 0) {
-            return false;
+            ok = false;
+        }
+        if (mem_patch_revert(game_va(VA_REBUILD_TATTOO_OFFLINE),
+                             kRebuildTattooOfflineOrig, kRebuildTattooOfflinePatch,
+                             sizeof(kRebuildTattooOfflineOrig), "RebuildTattooOffline") != 0) {
+            ok = false;
         }
         revert_owned_tattoo_spoof_if_active();
-        return true;
+        g_tattoos_unlocked = false;
+        return ok;
     }
 }
 
@@ -386,6 +407,7 @@ void tattoo_handle_inject(int zone, int tattoo_id,
     set_scale(slot, use_scale, use_scale);
     set_rot(slot, use_rot);
     mark_dirty(user_data, 1);
+    mod_ipc_request_main_actions(MAIN_ACTION_REFRESH_TATTOOS);
 
     int new_count = (target_slot == count) ? (count + 1) : count;
     snprintf(out_json, out_sz,
@@ -424,6 +446,7 @@ void tattoo_handle_remove(int slot_idx, char *out_json, size_t out_sz) {
 
     clear_fn(base + (size_t)(count - 1) * TATTOO_SLOT_STRIDE);
     mark_dirty(user_data, 1);
+    mod_ipc_request_main_actions(MAIN_ACTION_REFRESH_TATTOOS);
 
     snprintf(out_json, out_sz,
              "{\"ok\":true,\"removed_slot\":%d,\"count\":%d}\n",
@@ -451,6 +474,7 @@ void tattoo_handle_clear(char *out_json, size_t out_sz) {
         clear_fn(base + (size_t)i * TATTOO_SLOT_STRIDE);
     }
     mark_dirty(user_data, 1);
+    mod_ipc_request_main_actions(MAIN_ACTION_REFRESH_TATTOOS);
 
     snprintf(out_json, out_sz,
              "{\"ok\":true,\"cleared\":%d}\n", prev_count);
@@ -503,4 +527,44 @@ bool tattoo_dump_catalog(const char *catalog_path) {
         return false;
     }
     return true;
+}
+
+void tattoo_refresh_on_main_thread(void) {
+    if (!game_api_is_main_thread()) {
+        return;
+    }
+    void *user_data = NULL;
+    if (!get_tattoo_array(&user_data)) {
+        return;
+    }
+    TattooMarkDirtyFn mark_dirty = (TattooMarkDirtyFn)(void *)game_va(VA_TATTOO_MARK_DIRTY);
+    ClearTattooCacheFn clear_cache = (ClearTattooCacheFn)(void *)game_va(VA_CLEAR_TATTOO_CACHE);
+    RebuildTattooTextureFn rebuild_tex =
+        (RebuildTattooTextureFn)(void *)game_va(VA_REBUILD_TATTOO_TEXTURE);
+    mark_dirty(user_data, 1);
+    clear_cache();
+    rebuild_tex(4);
+}
+
+void tattoo_sync_on_mycourt_entry(void) {
+    if (!game_api_is_main_thread()) {
+        return;
+    }
+    void *user_data = NULL;
+    uint8_t *base = get_tattoo_array(&user_data);
+    if (!base) {
+        return;
+    }
+    if (!g_tattoos_unlocked && count_occupied_slots(base) == 0) {
+        return;
+    }
+    TattooMarkDirtyFn mark_dirty = (TattooMarkDirtyFn)(void *)game_va(VA_TATTOO_MARK_DIRTY);
+    ClearTattooCacheFn clear_cache = (ClearTattooCacheFn)(void *)game_va(VA_CLEAR_TATTOO_CACHE);
+    RebuildTattooTextureFn rebuild_tex =
+        (RebuildTattooTextureFn)(void *)game_va(VA_REBUILD_TATTOO_TEXTURE);
+    mark_dirty(user_data, 1);
+    clear_cache();
+    rebuild_tex(4);
+    mod_ipc_log("[tattoos] Rebuilt MyCOURT tattoo composite texture (unlocked=%d)",
+                g_tattoos_unlocked ? 1 : 0);
 }

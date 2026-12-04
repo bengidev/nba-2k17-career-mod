@@ -2,6 +2,12 @@
 #define MOD_IPC_H
 
 #include <stdbool.h>
+#include <windows.h>
+
+#define MAIN_ACTION_REFRESH_TATTOOS  (1L << 0)
+#define MAIN_ACTION_REFRESH_GEAR     (1L << 1)
+#define MAIN_ACTION_REFRESH_ANIMS    (1L << 2)
+#define MAIN_ACTION_SYNC_ALL_LIVE    (MAIN_ACTION_REFRESH_TATTOOS | MAIN_ACTION_REFRESH_GEAR | MAIN_ACTION_REFRESH_ANIMS)
 
 typedef struct {
     bool bypass_accessory_restrictions;
@@ -20,6 +26,16 @@ void mod_ipc_init(const char *game_dir);
  * Append a formatted line to `<game_dir>\mod_ipc\mod_debug.log` (thread-safe).
  */
 void mod_ipc_log(const char *fmt, ...);
+
+/*
+ * Queue one or more MAIN_ACTION_* flags to be executed on the main game thread.
+ */
+void mod_ipc_request_main_actions(LONG mask);
+
+/*
+ * Drain and execute any pending MAIN_ACTION_* work on the main game thread.
+ */
+void mod_ipc_run_pending_main_actions(void);
 
 /*
  * Ensure `<game_dir>\mod_ipc\config.json` exists with default values, then load it.

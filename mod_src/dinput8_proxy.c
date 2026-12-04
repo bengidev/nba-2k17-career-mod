@@ -12,6 +12,7 @@
 #include <windows.h>
 
 #define EXPECTED_NBA2K17_TIMESTAMP 0x58dece37u
+#define VA_IAT_PEEKMESSAGEA        0x141594968ULL
 
 typedef HRESULT(WINAPI *DirectInput8Create_t)(
     HINSTANCE hinst,
@@ -21,10 +22,36 @@ typedef HRESULT(WINAPI *DirectInput8Create_t)(
     LPUNKNOWN punkOuter
 );
 
+typedef BOOL(WINAPI *PeekMessageA_t)(
+    LPMSG lpMsg,
+    HWND hWnd,
+    UINT wMsgFilterMin,
+    UINT wMsgFilterMax,
+    UINT wRemoveMsg
+);
+
 static HMODULE g_real_dinput8 = NULL;
 static DirectInput8Create_t g_real_DirectInput8Create = NULL;
+static PeekMessageA_t g_orig_PeekMessageA = NULL;
 static volatile LONG g_stop_worker = 0;
 static HANDLE g_worker_thread = NULL;
+
+static BOOL WINAPI hook_PeekMessageA(
+    LPMSG lpMsg,
+    HWND hWnd,
+    UINT wMsgFilterMin,
+    UINT wMsgFilterMax,
+    UINT wRemoveMsg
+) {
+    static volatile LONG s_in_dispatch = 0;
+    if (InterlockedCompareExchange(&s_in_dispatch, 1, 0) == 0) {
+        if (InterlockedCompareExchange(&g_stop_worker, 0, 0) == 0 && game_api_is_main_thread()) {
+            mod_ipc_run_pending_main_actions();
+        }
+        InterlockedExchange(&s_in_dispatch, 0);
+    }
+    return g_orig_PeekMessageA(lpMsg, hWnd, wMsgFilterMin, wMsgFilterMax, wRemoveMsg);
+}
 
 static BOOL CALLBACK init_real_dinput8_once(PINIT_ONCE InitOnce, PVOID Parameter, PVOID *Context) {
     (void)InitOnce;
@@ -123,6 +150,19 @@ static void apply_startup_patches(const ModConfig *cfg) {
     tattoo_apply_startup_patches(cfg->unlock_tattoos_menu);
     career_menus_apply_startup_patch(cfg->unlock_career_menus);
     anim_apply_startup_patch(cfg->unlock_animations);
+    (void)acc_shoes_install_mycourt_hook();
+
+    HMODULE user32 = GetModuleHandleA("USER32.dll");
+    PeekMessageA_t real_peek =
+        user32 ? (PeekMessageA_t)(void *)GetProcAddress(user32, "PeekMessageA") : NULL;
+    if (real_peek != NULL) {
+        g_orig_PeekMessageA = real_peek;
+    }
+    mem_patch_iat(game_va(VA_IAT_PEEKMESSAGEA),
+                  (void *)hook_PeekMessageA,
+                  (void **)&g_orig_PeekMessageA,
+                  "IAT_PeekMessageA");
+
     mod_ipc_log("[startup] Config loaded: accessory=%d shoe=%d tattoos=%d career_menus=%d animations=%d",
                 cfg->bypass_accessory_restrictions ? 1 : 0,
                 cfg->bypass_shoe_restrictions ? 1 : 0,
@@ -185,6 +225,12 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     } else if (fdwReason == DLL_PROCESS_DETACH) {
         if (lpvReserved == NULL) {
             InterlockedExchange(&g_stop_worker, 1);
+            if (g_orig_PeekMessageA != NULL) {
+                mem_patch_iat(game_va(VA_IAT_PEEKMESSAGEA),
+                              (void *)g_orig_PeekMessageA,
+                              NULL,
+                              "IAT_PeekMessageA_revert");
+            }
             if (g_worker_thread != NULL) {
                 CloseHandle(g_worker_thread);
                 g_worker_thread = NULL;

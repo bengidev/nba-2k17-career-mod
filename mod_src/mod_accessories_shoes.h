@@ -26,6 +26,21 @@ typedef struct {
 void acc_shoes_apply_startup_patches(bool unlock_acc, bool unlock_shoes);
 
 /*
+ * Install MyCOURT accessory persistence / appearance refresh detour hook.
+ */
+void acc_shoes_install_mycourt_hook(void);
+
+/*
+ * Sync accessories, colors, and shoes from persistent UserData+0x118 onto `dst_player`.
+ */
+void acc_shoes_sync_userdata_to_player(void *dst_player);
+
+/*
+ * Execute a pending live accessory/shoe appearance rebuild on the main thread.
+ */
+void acc_shoes_refresh_on_main_thread(void);
+
+/*
  * Toggle accessory restriction bypass at runtime. Returns true on success.
  */
 bool acc_set_unlock(bool enable);

@@ -46,5 +46,7 @@ void tattoo_handle_clear(char *out_json, size_t out_sz);
  * Dump valid 1..1163 tattoo IDs and .iff paths via VA_TATTOO_GET_IFF atomically to `catalog_path`.
  */
 bool tattoo_dump_catalog(const char *catalog_path);
+void tattoo_refresh_on_main_thread(void);
+void tattoo_sync_on_mycourt_entry(void);
 
 #endif /* MOD_TATTOOS_H */

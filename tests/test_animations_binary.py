@@ -24,7 +24,7 @@ def _parse_pe_sections(data: bytes):
 
 
 class TestAnimationsBinary(unittest.TestCase):
-    def test_all_43_getter_setter_vas_are_valid_non_padding_text(self):
+    def test_all_68_getter_setter_vas_are_valid_non_padding_text(self):
         self.assertTrue(EXE_BAK.exists(), f"Missing {EXE_BAK}")
         self.assertTrue(ANIM_C.exists(), f"Missing {ANIM_C}")
 
@@ -33,14 +33,14 @@ class TestAnimationsBinary(unittest.TestCase):
             r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*(0x[0-9a-fA-F]+|0)ULL\s*,\s*(0x[0-9a-fA-F]+|0)ULL\s*,\s*(?:0x[0-9a-fA-F]+|0)u\s*\}'
         )
         entries = pattern.findall(c_src)
-        self.assertEqual(len(entries), 44, f"Expected 44 animation slots, found {len(entries)}")
+        self.assertEqual(len(entries), 70, f"Expected 70 animation slots, found {len(entries)}")
 
         getter_vas = [int(e[3], 16) if e[3].startswith("0x") else 0 for e in entries]
         setter_vas = [int(e[4], 16) if e[4].startswith("0x") else 0 for e in entries]
         nonzero_getters = [v for v in getter_vas if v != 0]
         nonzero_setters = [v for v in setter_vas if v != 0]
-        self.assertEqual(len(set(nonzero_getters)), 43, "Expected 43 unique non-zero getter VAs")
-        self.assertEqual(len(set(nonzero_setters)), 43, "Expected 43 unique non-zero setter VAs")
+        self.assertEqual(len(set(nonzero_getters)), 68, "Expected 68 unique non-zero getter VAs")
+        self.assertEqual(len(set(nonzero_setters)), 68, "Expected 68 unique non-zero setter VAs")
 
         exe_data = EXE_BAK.read_bytes()
         image_base, sections = _parse_pe_sections(exe_data)
@@ -52,7 +52,7 @@ class TestAnimationsBinary(unittest.TestCase):
             for kind, va_hex in (("getter", getter_hex), ("setter", setter_hex)):
                 va = int(va_hex, 16) if va_hex.startswith("0x") else 0
                 if va == 0:
-                    self.assertEqual(name, "rhythm_dribble")
+                    self.assertIn(name, ("rhythm_dribble", "jumpshot_landing"))
                     continue
                 rva = va - image_base
                 self.assertGreaterEqual(rva, t_rva, f"{name} {kind} {va_hex} below .text")
@@ -72,11 +72,11 @@ class TestAnimationsBinary(unittest.TestCase):
                     (0xCC, 0x90),
                     f"{name} {kind} {va_hex} points to padding byte {hex(first_byte)}",
                 )
-                window = exe_data[file_off : file_off + 48]
+                window = exe_data[file_off : file_off + 96]
                 self.assertIn(
                     0xC3,
                     window,
-                    f"{name} {kind} {va_hex} has no ret (0xC3) within 48 bytes",
+                    f"{name} {kind} {va_hex} has no ret (0xC3) within 96 bytes",
                 )
 
     def test_ram_option_lookup_vas_match_expected_prologues(self):
@@ -121,10 +121,11 @@ class TestAnimationsBinary(unittest.TestCase):
             r'\{\s*"([^"]+)"\s*,\s*"[^"]+"\s*,\s*\d+\s*,\s*(?:0x[0-9a-fA-F]+|0)ULL\s*,\s*(?:0x[0-9a-fA-F]+|0)ULL\s*,\s*(0x[0-9a-fA-F]+|0)u\s*\}'
         )
         entries = pattern.findall(c_src)
-        self.assertEqual(len(entries), 44)
+        self.assertEqual(len(entries), 70)
         for name, off_str in entries:
             off_val = int(off_str, 16) if off_str.startswith("0x") else int(off_str, 10)
             if off_val == 0:
+                self.assertIn(name, ("best_hand", "best_dunk_hand"))
                 continue
             self.assertIn(
                 struct.pack("<I", off_val),

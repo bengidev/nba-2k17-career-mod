@@ -52,3 +52,166 @@ int mem_patch_apply(uintptr_t va, const uint8_t *orig, const uint8_t *patched, s
 int mem_patch_revert(uintptr_t va, const uint8_t *orig, const uint8_t *patched, size_t len, const char *name) {
     return mem_patch_write_verified(va, patched, orig, len, name, "revert");
 }
+
+int mem_patch_iat(uintptr_t iat_slot_va, void *hook_fn, void **orig_out, const char *name) {
+    const char *label = name ? name : "unknown_iat";
+    if (iat_slot_va == 0 || hook_fn == NULL) {
+        mod_ipc_log("[mem_patch] %s (iat): invalid arguments", label);
+        return -1;
+    }
+
+    void **slot = (void **)iat_slot_va;
+    DWORD old_protect = 0;
+    if (!VirtualProtect(slot, sizeof(void *), PAGE_READWRITE, &old_protect)) {
+        mod_ipc_log("[mem_patch] %s (iat): VirtualProtect failed at 0x%llx (err=%lu)",
+                    label, (unsigned long long)iat_slot_va, GetLastError());
+        return -1;
+    }
+
+    void *cur = *slot;
+    if (cur == hook_fn) {
+        mod_ipc_log("[mem_patch] %s (iat): already hooked at 0x%llx",
+                    label, (unsigned long long)iat_slot_va);
+    } else {
+        if (orig_out != NULL && *orig_out == NULL) {
+            *orig_out = cur;
+        }
+        *slot = hook_fn;
+        mod_ipc_log("[mem_patch] %s (iat): hooked at 0x%llx (orig=0x%llx -> hook=0x%llx)",
+                    label,
+                    (unsigned long long)iat_slot_va,
+                    (unsigned long long)(uintptr_t)cur,
+                    (unsigned long long)(uintptr_t)hook_fn);
+    }
+
+    DWORD dummy = 0;
+    VirtualProtect(slot, sizeof(void *), old_protect, &dummy);
+    return 0;
+}
+
+static void *alloc_relay_near(uintptr_t site_va, void *target_fn) {
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    uintptr_t gran = si.dwAllocationGranularity ? (uintptr_t)si.dwAllocationGranularity : 0x10000u;
+
+    const uintptr_t max_dist = 0x70000000ULL;
+    uintptr_t start = (site_va > max_dist) ? ((site_va - max_dist + gran - 1) & ~(gran - 1)) : gran;
+    uintptr_t end = site_va + max_dist;
+    uintptr_t addr = (site_va + 0x100000u) & ~(gran - 1);
+
+    for (int pass = 0; pass < 2; pass++) {
+        uintptr_t cur = (pass == 0) ? addr : start;
+        uintptr_t limit = (pass == 0) ? end : addr;
+        while (cur < limit) {
+            MEMORY_BASIC_INFORMATION mbi;
+            if (VirtualQuery((const void *)cur, &mbi, sizeof(mbi)) != sizeof(mbi)) {
+                cur += gran;
+                continue;
+            }
+            if (mbi.State == MEM_FREE) {
+                uintptr_t cand = ((uintptr_t)mbi.BaseAddress + gran - 1) & ~(gran - 1);
+                if (cand < (uintptr_t)mbi.BaseAddress + mbi.RegionSize) {
+                    int64_t diff = (int64_t)cand - (int64_t)(site_va + 5);
+                    if (diff >= -0x7FFF0000LL && diff <= 0x7FFF0000LL) {
+                        void *mem = VirtualAlloc((void *)cand, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                        if (mem != NULL) {
+                            uint8_t *stub = (uint8_t *)mem;
+                            /* FF 25 00 00 00 00 [uint64_t target_fn] = jmp qword ptr [rip+0] */
+                            stub[0] = 0xFF;
+                            stub[1] = 0x25;
+                            stub[2] = 0x00;
+                            stub[3] = 0x00;
+                            stub[4] = 0x00;
+                            stub[5] = 0x00;
+                            uint64_t abs_addr = (uint64_t)(uintptr_t)target_fn;
+                            memcpy(stub + 6, &abs_addr, sizeof(abs_addr));
+                            DWORD dummy = 0;
+                            VirtualProtect(mem, 64, PAGE_EXECUTE_READ, &dummy);
+                            FlushInstructionCache(GetCurrentProcess(), mem, 14);
+                            return mem;
+                        }
+                    }
+                }
+            }
+            uintptr_t next = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+            if (next <= cur) {
+                cur += gran;
+            } else {
+                cur = (next + gran - 1) & ~(gran - 1);
+            }
+        }
+    }
+    return NULL;
+}
+
+int mem_patch_call_detour(uintptr_t call_site_va, const uint8_t *orig_5, void *target_fn, const char *name) {
+    const char *label = name ? name : "unknown_detour";
+    if (call_site_va == 0 || orig_5 == NULL || target_fn == NULL) {
+        mod_ipc_log("[mem_patch] %s (detour): invalid arguments", label);
+        return -1;
+    }
+
+    uint8_t *site = (uint8_t *)call_site_va;
+    DWORD old_protect = 0;
+    if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old_protect)) {
+        mod_ipc_log("[mem_patch] %s (detour): VirtualProtect failed at 0x%llx (err=%lu)",
+                    label, (unsigned long long)call_site_va, GetLastError());
+        return -1;
+    }
+
+    if (site[0] == 0xE8 && memcmp(site, orig_5, 5) != 0) {
+        int32_t cur_rel = 0;
+        memcpy(&cur_rel, site + 1, sizeof(cur_rel));
+        uintptr_t dest = call_site_va + 5 + (int64_t)cur_rel;
+        if (*(uint8_t *)dest == 0xFF && *((uint8_t *)dest + 1) == 0x25) {
+            uint64_t existing_target = 0;
+            memcpy(&existing_target, (const uint8_t *)dest + 6, sizeof(existing_target));
+            if ((uintptr_t)existing_target == (uintptr_t)target_fn) {
+                DWORD dummy = 0;
+                VirtualProtect(site, 5, old_protect, &dummy);
+                mod_ipc_log("[mem_patch] %s (detour): already hooked at 0x%llx",
+                            label, (unsigned long long)call_site_va);
+                return 0;
+            }
+        }
+        DWORD dummy = 0;
+        VirtualProtect(site, 5, old_protect, &dummy);
+        mod_ipc_log("[mem_patch] %s (detour): byte mismatch at 0x%llx",
+                    label, (unsigned long long)call_site_va);
+        return -1;
+    }
+
+    if (memcmp(site, orig_5, 5) != 0) {
+        DWORD dummy = 0;
+        VirtualProtect(site, 5, old_protect, &dummy);
+        mod_ipc_log("[mem_patch] %s (detour): expected bytes mismatch at 0x%llx",
+                    label, (unsigned long long)call_site_va);
+        return -1;
+    }
+
+    void *relay = alloc_relay_near(call_site_va, target_fn);
+    if (relay == NULL) {
+        DWORD dummy = 0;
+        VirtualProtect(site, 5, old_protect, &dummy);
+        mod_ipc_log("[mem_patch] %s (detour): failed to allocate near relay for 0x%llx",
+                    label, (unsigned long long)call_site_va);
+        return -1;
+    }
+
+    int64_t rel64 = (int64_t)(uintptr_t)relay - (int64_t)(call_site_va + 5);
+    int32_t rel32 = (int32_t)rel64;
+    uint8_t patch[5];
+    patch[0] = 0xE8;
+    memcpy(patch + 1, &rel32, sizeof(rel32));
+    memcpy(site, patch, 5);
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+
+    DWORD dummy = 0;
+    VirtualProtect(site, 5, old_protect, &dummy);
+    mod_ipc_log("[mem_patch] %s (detour): installed at 0x%llx -> relay=0x%llx -> target=0x%llx",
+                label,
+                (unsigned long long)call_site_va,
+                (unsigned long long)(uintptr_t)relay,
+                (unsigned long long)(uintptr_t)target_fn);
+    return 0;
+}

@@ -173,6 +173,42 @@ class TestAccShoesBinary(unittest.TestCase):
                 f"{entry.name} [0x{c_start:x}, 0x{c_end:x})",
             )
 
+    def test_mycourt_acc_hooks_orig_bytes_and_zero_currency_overlap(self):
+        src = ACC_SHOES_C.read_text(encoding="utf-8")
+        patch_specs = (
+            ("VA_CREATE_MODE_MASK_138", 0x14070567D, "kCreateModeMaskOrig", "83 e0 0e"),
+            ("VA_CREATE_MODE_CLEAR_ACC", 0x140705AC8, "kCreateModeClearAccOrig", "e8 73 d6 e6 ff"),
+            ("VA_RUNTIME_ACC_SYNC_MYCOURT_JE", 0x140B164BA, "kRuntimeAccSyncMyCourtOrig", "0f 84 9a 00 00 00"),
+            ("VA_ENTER_MYCOURT_CALL_5818B0", 0x140BC625A, "kEnterMyCourtCallOrig", "e8 51 b6 9b ff"),
+        )
+        secs = _parse_pe_sections(EXE_BAK)
+        with EXE_BAK.open("rb") as f:
+            for va_name, expected_va, orig_arr, expected_hex in patch_specs:
+                m_va = re.search(rf"#define\s+{va_name}\s+0x([0-9a-fA-F]+)ULL", src)
+                self.assertIsNotNone(m_va, f"Missing {va_name}")
+                va = int(m_va.group(1), 16)
+                self.assertEqual(va, expected_va, f"{va_name} VA mismatch")
+
+                m_bytes = re.search(rf"{orig_arr}\[\d+\]\s*=\s*\{{([^}}]+)\}}", src)
+                self.assertIsNotNone(m_bytes, f"Missing {orig_arr}")
+                orig = bytes(int(x.strip(), 16) for x in m_bytes.group(1).split(","))
+                self.assertEqual(orig, bytes.fromhex(expected_hex), f"{orig_arr} mismatch")
+
+                off = _va_to_off(secs, va)
+                f.seek(off)
+                self.assertEqual(f.read(len(orig)), orig, f"{va_name} bytes mismatch in exe.bak")
+
+                p_start = va
+                p_end = va + len(orig)
+                for entry in currency_patch.PATCHES:
+                    c_start = entry.va
+                    c_end = entry.va + len(entry.orig_bytes)
+                    self.assertFalse(
+                        max(p_start, c_start) < min(p_end, c_end),
+                        f"{va_name} [0x{p_start:x}, 0x{p_end:x}) overlaps "
+                        f"{entry.name} [0x{c_start:x}, 0x{c_end:x})",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -420,6 +420,30 @@ static bool write_config_file(const ModConfig *cfg) {
     return write_file_atomic(tmp_cfg, g_config_path, cfg_json);
 }
 
+static volatile LONG g_pending_main_actions = 0;
+
+void mod_ipc_request_main_actions(LONG mask) {
+    if (mask != 0) {
+        InterlockedOr(&g_pending_main_actions, mask);
+    }
+}
+
+void mod_ipc_run_pending_main_actions(void) {
+    if (!game_api_is_main_thread()) {
+        return;
+    }
+    LONG mask = InterlockedExchange(&g_pending_main_actions, 0);
+    if (mask & MAIN_ACTION_REFRESH_GEAR) {
+        acc_shoes_refresh_on_main_thread();
+    }
+    if (mask & MAIN_ACTION_REFRESH_TATTOOS) {
+        tattoo_refresh_on_main_thread();
+    }
+    if (mask & MAIN_ACTION_REFRESH_ANIMS) {
+        anim_refresh_on_main_thread();
+    }
+}
+
 typedef enum {
     UNLOCK_TARGET_ACC = 0,
     UNLOCK_TARGET_SHOE,

@@ -119,6 +119,35 @@ class TestTattoosBinary(unittest.TestCase):
                 f"{entry.name} [0x{c_start:x}, 0x{c_end:x})",
             )
 
+    def test_rebuild_tattoo_offline_orig_bytes_and_zero_currency_overlap(self):
+        src = TATTOOS_C.read_text(encoding="utf-8")
+        m_va = re.search(r"#define\s+VA_REBUILD_TATTOO_OFFLINE\s+0x([0-9a-fA-F]+)ULL", src)
+        self.assertIsNotNone(m_va)
+        va = int(m_va.group(1), 16)
+        self.assertEqual(va, 0x1409A8B69)
+
+        m_bytes = re.search(r"kRebuildTattooOfflineOrig\[\d+\]\s*=\s*\{([^}]+)\}", src)
+        self.assertIsNotNone(m_bytes)
+        orig = bytes(int(x.strip(), 16) for x in m_bytes.group(1).split(","))
+        self.assertEqual(orig, bytes.fromhex("75 18"))
+
+        secs = _parse_pe_sections(EXE_BAK)
+        off = _va_to_off(secs, va)
+        with EXE_BAK.open("rb") as f:
+            f.seek(off)
+            self.assertEqual(f.read(len(orig)), orig)
+
+        p_start = va
+        p_end = va + len(orig)
+        for entry in currency_patch.PATCHES:
+            c_start = entry.va
+            c_end = entry.va + len(entry.orig_bytes)
+            self.assertFalse(
+                max(p_start, c_start) < min(p_end, c_end),
+                f"VA_REBUILD_TATTOO_OFFLINE [0x{p_start:x}, 0x{p_end:x}) overlaps "
+                f"{entry.name} [0x{c_start:x}, 0x{c_end:x})",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

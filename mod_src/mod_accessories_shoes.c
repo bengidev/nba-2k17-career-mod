@@ -45,6 +45,14 @@ static const uint8_t kNavMenuOfflineGatePatched[5] = { 0xe9, 0x2f, 0x03, 0x00, 0
 #define VA_SPAWN_ACC_SKIP_JE             0x140a49850ULL
 #define VA_SYNC_ALL_COURT_ACC_MYCOURT_JE 0x140b163a6ULL
 #define VA_HIDE_ACC_NO_UNIFORM_JNE       0x140a9f6e5ULL
+/*
+ * UpdateSkinDepthBias (0x140ab5c20) applies D24-tuned D3D11_RASTERIZER_DESC.DepthBias
+ * (200..750) to arms_shader (0x1c3efbe4) and legs_shader (0x87f6a6ec) whenever
+ * [character + 0xaac] != 0 (arm/leg/undershirt accessories equipped). On macOS
+ * CrossOver (D32_FLOAT depth buffer), that bias pushes arms/legs behind the jersey
+ * and shorts; NOPping jne 0x140ab5c61 (75 09 -> 90 90) keeps DepthBias at 0.0f.
+ */
+#define VA_SKIN_DEPTH_BIAS_JNE           0x140ab5c56ULL
 #define VA_ENTER_MYCOURT_CALL_5818B0   0x140bc625aULL
 #define VA_CREATE_MODE_PLAYER          0x1407054b0ULL
 #define VA_APPLY_MODE_CLOTHES_SHOES    0x140712080ULL
@@ -73,6 +81,8 @@ static const uint8_t kSyncAllCourtAccMyCourtOrig[6]     = { 0x0f, 0x84, 0x88, 0x
 static const uint8_t kSyncAllCourtAccMyCourtPatched[6]  = { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 };
 static const uint8_t kHideAccNoUniformOrig[2]         = { 0x75, 0x78 };
 static const uint8_t kHideAccNoUniformPatched[2]      = { 0xeb, 0x78 };
+static const uint8_t kSkinDepthBiasOrig[2]            = { 0x75, 0x09 };
+static const uint8_t kSkinDepthBiasPatched[2]         = { 0x90, 0x90 };
 static const uint8_t kEnterMyCourtCallOrig[5]         = { 0xe8, 0x51, 0xb6, 0x9b, 0xff };
 static const uint8_t kCreateModePlayerPrologue[7]     = { 0x48, 0x89, 0x4c, 0x24, 0x08, 0x53, 0x57 };
 static const uint8_t kApplyModeClothesPrologue[8]     = { 0x40, 0x53, 0x41, 0x57, 0x48, 0x83, 0xec, 0x38 };
@@ -117,6 +127,7 @@ static bool sync_acc_mycourt_patches(void) {
         { VA_SPAWN_ACC_SKIP_JE,             kSpawnAccSkipOrig,          kSpawnAccSkipPatched,          sizeof(kSpawnAccSkipOrig),          "SpawnAccSkip" },
         { VA_SYNC_ALL_COURT_ACC_MYCOURT_JE, kSyncAllCourtAccMyCourtOrig,kSyncAllCourtAccMyCourtPatched,sizeof(kSyncAllCourtAccMyCourtOrig),"SyncAllCourtAccMyCourt" },
         { VA_HIDE_ACC_NO_UNIFORM_JNE,       kHideAccNoUniformOrig,      kHideAccNoUniformPatched,      sizeof(kHideAccNoUniformOrig),      "HideAccNoUniform" },
+        { VA_SKIN_DEPTH_BIAS_JNE,           kSkinDepthBiasOrig,         kSkinDepthBiasPatched,         sizeof(kSkinDepthBiasOrig),         "SkinDepthBias" },
     };
     const size_t count = sizeof(kPatches) / sizeof(kPatches[0]);
 

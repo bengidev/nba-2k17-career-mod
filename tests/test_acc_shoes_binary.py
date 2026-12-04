@@ -184,6 +184,7 @@ class TestAccShoesBinary(unittest.TestCase):
             ("VA_SPAWN_ACC_SKIP_JE", 0x140A49850, "kSpawnAccSkipOrig", "75 10"),
             ("VA_SYNC_ALL_COURT_ACC_MYCOURT_JE", 0x140B163A6, "kSyncAllCourtAccMyCourtOrig", "0f 84 88 00 00 00"),
             ("VA_HIDE_ACC_NO_UNIFORM_JNE", 0x140A9F6E5, "kHideAccNoUniformOrig", "75 78"),
+            ("VA_SKIN_DEPTH_BIAS_JNE", 0x140AB5C56, "kSkinDepthBiasOrig", "75 09"),
             ("VA_ENTER_MYCOURT_CALL_5818B0", 0x140BC625A, "kEnterMyCourtCallOrig", "e8 51 b6 9b ff"),
             ("VA_CREATE_MODE_PLAYER", 0x1407054B0, "kCreateModePlayerPrologue", "48 89 4c 24 08 53 57"),
             ("VA_APPLY_MODE_CLOTHES_SHOES", 0x140712080, "kApplyModeClothesPrologue", "40 53 41 57 48 83 ec 38"),
@@ -222,6 +223,15 @@ class TestAccShoesBinary(unittest.TestCase):
         self.assertIn("0x8fffffffu", src.lower(), "Must mask +0x2e8 outfit mode bits when +0xb8 is NULL")
         self.assertNotIn("VA_MYCOURT_OFFLINE_UNIFORM_JE", src)
         self.assertNotIn("0x140b16a52", src.lower())
+        m_skin_patched = re.search(
+            r"kSkinDepthBiasPatched\[\d+\]\s*=\s*\{([^}]+)\}", src
+        )
+        self.assertIsNotNone(m_skin_patched, "Missing kSkinDepthBiasPatched")
+        self.assertEqual(
+            bytes(int(x.strip(), 16) for x in m_skin_patched.group(1).split(",")),
+            b"\x90\x90",
+        )
+        self.assertIn('"SkinDepthBias"', src)
         self.assertRegex(
             src,
             r"typedef\s+void\s*\(\*UpdateHeadbandFn\)\s*\(\s*void\s*\*loader\s*,\s*void\s*\*model\s*,\s*void\s*\*arg3\s*\)",

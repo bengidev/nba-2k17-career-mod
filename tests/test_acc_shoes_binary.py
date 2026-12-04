@@ -222,6 +222,14 @@ class TestAccShoesBinary(unittest.TestCase):
         self.assertIn("0x8fffffffu", src.lower(), "Must mask +0x2e8 outfit mode bits when +0xb8 is NULL")
         self.assertNotIn("VA_MYCOURT_OFFLINE_UNIFORM_JE", src)
         self.assertNotIn("0x140b16a52", src.lower())
+        self.assertRegex(
+            src,
+            r"typedef\s+void\s*\(\*UpdateHeadbandFn\)\s*\(\s*void\s*\*loader\s*,\s*void\s*\*model\s*,\s*void\s*\*arg3\s*\)",
+        )
+        self.assertRegex(
+            src,
+            r"static\s+void\s+hook_update_headband\s*\(\s*void\s*\*loader\s*,\s*void\s*\*model\s*,\s*void\s*\*arg3\s*\)",
+        )
 
         helper_vas = (
             ("VA_GET_TEAM_UNIFORM_DESC", 0x1409F2BC0, "48 89 5c 24 08"),
@@ -236,6 +244,11 @@ class TestAccShoesBinary(unittest.TestCase):
                 expected = bytes.fromhex(expected_hex)
                 f.seek(_va_to_off(secs, va))
                 self.assertEqual(f.read(len(expected)), expected, f"{va_name} bytes mismatch in exe.bak")
+
+            f.seek(_va_to_off(secs, 0x140AAE8D0))
+            self.assertEqual(f.read(5), bytes.fromhex("e8 4b e4 ff ff"))
+            f.seek(_va_to_off(secs, 0x140AACD20))
+            self.assertEqual(f.read(5), bytes.fromhex("4c 89 44 24 18"))
 
         game_api_src = (ROOT / "mod_src" / "game_api.c").read_text(encoding="utf-8")
         self.assertIn("0x146a06008ULL", game_api_src)

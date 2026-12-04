@@ -85,7 +85,7 @@ typedef void *(*CreateModePlayerFn)(void *src_player, int mode, void *arg3);
 typedef void (*ApplyModeClothesShoesFn)(void *src_player, void *dst_player, int mode);
 typedef uint32_t (*GetAccessoryColorFn)(void *loader, int color_idx);
 typedef void (*LoadNBAHeadbandFn)(void *loader);
-typedef void (*UpdateHeadbandFn)(void *loader, void *model);
+typedef void (*UpdateHeadbandFn)(void *loader, void *model, void *arg3);
 typedef void *(*GetTeamUniformDescFn)(int is_away, const void *team_ptr);
 typedef void *(*AppearanceCtxGetPlayerFn)(void *ctx);
 
@@ -1173,11 +1173,11 @@ static void hook_load_nba_headband(void *loader) {
     }
 }
 
-static void hook_update_headband(void *loader, void *model) {
+static void hook_update_headband(void *loader, void *model, void *arg3) {
     void **ud_slot = NULL;
     bool swapped = swap_ctx_uniform_if_null(loader, &ud_slot);
     if (g_orig_update_headband) {
-        g_orig_update_headband(loader, model);
+        g_orig_update_headband(loader, model, arg3);
     }
     if (swapped && ud_slot) {
         *ud_slot = NULL;

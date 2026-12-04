@@ -493,7 +493,7 @@ class TestWebUI(unittest.TestCase):
                     self.assertEqual(code, 200)
                     self.assertTrue(tp_res["ok"])
                     self.assertEqual(tp_res["presets"][0]["id"], "japanese_irezumi_greyscale")
-                    self.assertEqual(tp_res["presets"][0]["slot_count"], 27)
+                    self.assertEqual(tp_res["presets"][0]["slot_count"], 65)
 
                     sent_ss_cmds.clear()
                     code, tp_apply = self._request(
@@ -504,9 +504,9 @@ class TestWebUI(unittest.TestCase):
                     )
                     self.assertEqual(code, 200)
                     self.assertTrue(tp_apply["ok"])
-                    self.assertEqual(tp_apply["applied_tattoos"], 27)
+                    self.assertEqual(tp_apply["applied_tattoos"], 65)
                     self.assertEqual(sent_ss_cmds[0], "tattoo_clear")
-                    self.assertEqual(len(sent_ss_cmds), 28)
+                    self.assertEqual(len(sent_ss_cmds), 66)
 
                     sent_ss_cmds.clear()
                     code, tp_keep = self._request(
@@ -516,9 +516,9 @@ class TestWebUI(unittest.TestCase):
                         {"id": "japanese_irezumi_greyscale", "clear_existing": False},
                     )
                     self.assertEqual(code, 200)
-                    self.assertEqual(tp_keep["applied_tattoos"], 27)
+                    self.assertEqual(tp_keep["applied_tattoos"], 65)
                     self.assertNotIn("tattoo_clear", sent_ss_cmds)
-                    self.assertEqual(len(sent_ss_cmds), 27)
+                    self.assertEqual(len(sent_ss_cmds), 65)
 
                     code, _ = self._request(
                         base_url,

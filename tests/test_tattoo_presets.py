@@ -51,7 +51,8 @@ class TestTattooPresets(unittest.TestCase):
         self.assertEqual(len(presets), len(TATTOO_PRESETS))
         jp = get_tattoo_preset("japanese_irezumi_greyscale")
         self.assertEqual(jp["id"], "japanese_irezumi_greyscale")
-        self.assertEqual(jp["slot_count"], 27)
+        self.assertEqual(jp["slot_count"], 65)
+        self.assertEqual(jp["layout"], "dense")
         self.assertEqual(
             jp["zones"],
             ["chest", "back", "left_arm", "right_arm", "head_neck"],
@@ -59,7 +60,7 @@ class TestTattooPresets(unittest.TestCase):
 
         # Mutating returned copies must not affect module constants.
         jp["tattoos"].clear()
-        self.assertEqual(get_tattoo_preset("japanese_irezumi_greyscale")["slot_count"], 27)
+        self.assertEqual(get_tattoo_preset("japanese_irezumi_greyscale")["slot_count"], 65)
 
         catalog_path = ROOT / "NBA 2K17" / "mod_ipc" / "tattoo_catalog_cache.json"
         if catalog_path.is_file():
@@ -122,25 +123,62 @@ class TestTattooPresets(unittest.TestCase):
                 }
             )
 
+        # 5. Dense mode rejects overlapping hero centerpieces
+        with self.assertRaises(ValueError):
+            validate_tattoo_preset(
+                {
+                    "id": "bad_dense_hero",
+                    "layout": "dense",
+                    "tattoos": [
+                        {"zone": "chest", "tattoo_id": 128, "x": 0.0, "y": -0.20, "scale": 0.20, "rotation": 0.0, "role": "hero"},
+                        {"zone": "chest", "tattoo_id": 170, "x": 0.0, "y": -0.10, "scale": 0.20, "rotation": 0.0, "role": "hero"},
+                    ],
+                }
+            )
+
+        # 6. Dense mode rejects base tiles stacked closer than normalized distance 0.45 (torso & circular arm wrap)
+        with self.assertRaises(ValueError):
+            validate_tattoo_preset(
+                {
+                    "id": "bad_dense_base_chest",
+                    "layout": "dense",
+                    "tattoos": [
+                        {"zone": "chest", "tattoo_id": 145, "x": -0.20, "y": 0.0, "scale": 0.20, "rotation": 0.0, "role": "base"},
+                        {"zone": "chest", "tattoo_id": 149, "x": -0.15, "y": 0.0, "scale": 0.20, "rotation": 0.0, "role": "base"},
+                    ],
+                }
+            )
+        with self.assertRaises(ValueError):
+            validate_tattoo_preset(
+                {
+                    "id": "bad_dense_base_arm_wrap",
+                    "layout": "dense",
+                    "tattoos": [
+                        {"zone": "left_arm", "tattoo_id": 145, "x": 0.96, "y": -0.30, "scale": 0.54, "rotation": 0.0, "role": "base"},
+                        {"zone": "left_arm", "tattoo_id": 149, "x": -0.96, "y": -0.30, "scale": 0.54, "rotation": 0.0, "role": "base"},
+                    ],
+                }
+            )
+
     def test_apply_tattoo_preset_clear_keep_and_mid_apply_failures(self) -> None:
         # Full apply with clear_existing=True
         client = _FakeIPCClient()
         res = apply_tattoo_preset(client, "japanese_irezumi_greyscale", clear_existing=True)
         self.assertTrue(res["ok"])
         self.assertEqual(res["id"], "japanese_irezumi_greyscale")
-        self.assertEqual(res["applied_tattoos"], 27)
+        self.assertEqual(res["applied_tattoos"], 65)
         self.assertEqual(res["cleared"], 3)
         self.assertEqual(client.calls[0][0], "tattoo_clear")
-        self.assertEqual(len(client.calls), 28)
+        self.assertEqual(len(client.calls), 66)
         self.assertTrue(all(cmd == "tattoo_inject" for cmd, _ in client.calls[1:]))
 
         # Keep existing skips tattoo_clear
         client_keep = _FakeIPCClient()
         res_keep = apply_tattoo_preset(client_keep, "japanese_irezumi_greyscale", clear_existing=False)
         self.assertTrue(res_keep["ok"])
-        self.assertEqual(res_keep["applied_tattoos"], 27)
+        self.assertEqual(res_keep["applied_tattoos"], 65)
         self.assertEqual(res_keep["cleared"], 0)
-        self.assertEqual(len(client_keep.calls), 27)
+        self.assertEqual(len(client_keep.calls), 65)
         self.assertTrue(all(cmd == "tattoo_inject" for cmd, _ in client_keep.calls))
 
         # Failure during tattoo_clear aborts before injecting

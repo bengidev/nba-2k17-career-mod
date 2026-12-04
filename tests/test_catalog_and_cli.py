@@ -1366,7 +1366,7 @@ class TestCatalogAndCli(unittest.TestCase):
                 mock_ipc_cls.assert_not_called()
                 out = stdout_list.getvalue()
                 self.assertIn("japanese_irezumi_greyscale", out)
-                self.assertIn("27 slots", out)
+                self.assertIn("65 slots", out)
 
             with patch.object(nba2k17_mod, "IPCClient") as mock_ipc_cls:
                 sent: list[tuple[str, dict | None]] = []
@@ -1379,7 +1379,7 @@ class TestCatalogAndCli(unittest.TestCase):
 
                 mock_ipc_cls.return_value.send_command.side_effect = fake_send
 
-                # Apply default (clears first + 27 injects)
+                # Apply default (clears first + 65 injects)
                 stdout_apply = io.StringIO()
                 with patch("sys.stdout", stdout_apply):
                     rc_apply = nba2k17_mod.main(
@@ -1394,9 +1394,9 @@ class TestCatalogAndCli(unittest.TestCase):
                     )
                 self.assertEqual(rc_apply, 0)
                 self.assertEqual(sent[0][0], "tattoo_clear")
-                self.assertEqual(len(sent), 28)
+                self.assertEqual(len(sent), 66)
                 self.assertTrue(all(cmd == "tattoo_inject" for cmd, _ in sent[1:]))
-                self.assertIn("27 tattoo", stdout_apply.getvalue())
+                self.assertIn("65 tattoo", stdout_apply.getvalue())
 
                 # Apply with --keep-existing (skips tattoo_clear)
                 sent.clear()
@@ -1414,7 +1414,7 @@ class TestCatalogAndCli(unittest.TestCase):
                         ]
                     )
                 self.assertEqual(rc_keep, 0)
-                self.assertEqual(len(sent), 27)
+                self.assertEqual(len(sent), 65)
                 self.assertTrue(all(cmd == "tattoo_inject" for cmd, _ in sent))
 
                 # Unknown preset fails cleanly with rc=1 without sending IPC

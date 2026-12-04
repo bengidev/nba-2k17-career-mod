@@ -9,11 +9,13 @@ import unittest
 
 from mod_cli.tattoo_presets import (
     TATTOO_ALPHA_BBOXES,
+    TATTOO_PRESET_SCOPES,
     TATTOO_PRESETS,
     apply_tattoo_preset,
     get_tattoo_preset,
     list_tattoo_presets,
     quantize_tattoo_value,
+    resolve_tattoo_preset_scope,
     validate_all_tattoo_presets,
     validate_tattoo_preset,
 )
@@ -66,7 +68,7 @@ class TestTattooPresets(unittest.TestCase):
         if catalog_path.is_file():
             data = json.loads(catalog_path.read_text(encoding="utf-8"))
             by_id = {int(item["id"]): str(item["path"]) for item in data["tattoos"]}
-            for slot in get_tattoo_preset("japanese_irezumi_greyscale")["tattoos"]:
+            for slot in get_tattoo_preset("japanese_irezumi_greyscale", scope="full_body")["tattoos"]:
                 tid = int(slot["tattoo_id"])
                 self.assertIn(tid, by_id)
                 self.assertIn(tid, TATTOO_ALPHA_BBOXES)
@@ -74,6 +76,123 @@ class TestTattooPresets(unittest.TestCase):
                     by_id[tid].endswith("_greyscale.iff"),
                     f"Expected greyscale IFF for {tid}, got {by_id[tid]}",
                 )
+
+    def test_all_eight_presets_palette_purity_and_catalog_ids(self) -> None:
+        expected_ids = [
+            "japanese_irezumi_greyscale",
+            "japanese_irezumi_color",
+            "tribal_geometry_blackwork",
+            "chicano_street_greyscale",
+            "predator_beast_greyscale",
+            "predator_beast_color",
+            "dark_gothic_greyscale",
+            "american_traditional_color",
+        ]
+        self.assertEqual([p["id"] for p in TATTOO_PRESETS], expected_ids)
+        validate_all_tattoo_presets()
+
+        color_presets = {
+            "japanese_irezumi_color",
+            "predator_beast_color",
+            "american_traditional_color",
+        }
+        blackwork_presets = {
+            "tribal_geometry_blackwork",
+            "chicano_street_greyscale",
+            "predator_beast_greyscale",
+            "dark_gothic_greyscale",
+        }
+
+        catalog_path = ROOT / "NBA 2K17" / "mod_ipc" / "tattoo_catalog_cache.json"
+        by_id: dict[int, str] | None = None
+        if catalog_path.is_file():
+            data = json.loads(catalog_path.read_text(encoding="utf-8"))
+            by_id = {int(item["id"]): str(item["path"]) for item in data["tattoos"]}
+
+        for pid in expected_ids:
+            preset = get_tattoo_preset(pid, scope="full_body")
+            self.assertEqual(preset["slot_count"], 95)
+            for slot in preset["tattoos"]:
+                tid = int(slot["tattoo_id"])
+                self.assertIn(tid, TATTOO_ALPHA_BBOXES)
+                if by_id is not None:
+                    self.assertIn(tid, by_id)
+                    path = by_id[tid]
+                    if pid in color_presets:
+                        self.assertTrue(
+                            path.endswith("_color.iff"),
+                            f"{pid} expected *_color.iff for #{tid}, got {path}",
+                        )
+                    elif pid in blackwork_presets:
+                        self.assertFalse(
+                            path.endswith("_color.iff"),
+                            f"{pid} must not mix color asset #{tid} ({path})",
+                        )
+
+    def test_preset_scopes_and_clear_defaults(self) -> None:
+        self.assertEqual(
+            set(TATTOO_PRESET_SCOPES),
+            {"upper_body", "full_body", "sleeves_only", "legs_addon"},
+        )
+        self.assertEqual(resolve_tattoo_preset_scope(None), "upper_body")
+        self.assertEqual(resolve_tattoo_preset_scope(""), "upper_body")
+        self.assertEqual(resolve_tattoo_preset_scope("full"), "full_body")
+        self.assertEqual(resolve_tattoo_preset_scope("sleeves-only"), "sleeves_only")
+        self.assertEqual(resolve_tattoo_preset_scope("legs"), "legs_addon")
+        with self.assertRaises(ValueError):
+            resolve_tattoo_preset_scope("invalid_scope")
+
+        expected_zones = {
+            "upper_body": (65, ["chest", "back", "left_arm", "right_arm", "head_neck"]),
+            "full_body": (95, ["chest", "back", "left_arm", "right_arm", "head_neck", "left_leg", "right_leg"]),
+            "sleeves_only": (30, ["left_arm", "right_arm"]),
+            "legs_addon": (30, ["left_leg", "right_leg"]),
+        }
+        for scope, (cnt, zones) in expected_zones.items():
+            presets = list_tattoo_presets(scope=scope)
+            self.assertEqual(len(presets), 8)
+            for p in presets:
+                self.assertEqual(p["scope"], scope)
+                self.assertEqual(p["slot_count"], cnt)
+                self.assertEqual(p["zones"], zones)
+                self.assertEqual(
+                    p["scopes"],
+                    {"upper_body": 65, "full_body": 95, "sleeves_only": 30, "legs_addon": 30},
+                )
+
+        # legs_addon defaults to clear_existing=False
+        client_legs = _FakeIPCClient()
+        res_legs = apply_tattoo_preset(client_legs, "tribal_geometry_blackwork", scope="legs_addon")
+        self.assertTrue(res_legs["ok"])
+        self.assertEqual(res_legs["scope"], "legs_addon")
+        self.assertEqual(res_legs["applied_tattoos"], 30)
+        self.assertEqual(res_legs["cleared"], 0)
+        self.assertEqual(len(client_legs.calls), 30)
+        self.assertTrue(all(cmd == "tattoo_inject" for cmd, _ in client_legs.calls))
+
+        # explicit clear_existing=True overrides legs_addon default
+        client_legs_clear = _FakeIPCClient()
+        res_legs_clear = apply_tattoo_preset(
+            client_legs_clear,
+            "tribal_geometry_blackwork",
+            scope="legs_addon",
+            clear_existing=True,
+        )
+        self.assertTrue(res_legs_clear["ok"])
+        self.assertEqual(res_legs_clear["cleared"], 3)
+        self.assertEqual(client_legs_clear.calls[0][0], "tattoo_clear")
+        self.assertEqual(len(client_legs_clear.calls), 31)
+
+        # full_body sends tattoo_clear + 95 injects by default
+        client_full = _FakeIPCClient()
+        res_full = apply_tattoo_preset(client_full, "predator_beast_color", scope="full_body")
+        self.assertTrue(res_full["ok"])
+        self.assertEqual(res_full["applied_tattoos"], 95)
+        self.assertEqual(client_full.calls[0][0], "tattoo_clear")
+        self.assertEqual(len(client_full.calls), 96)
+
+        with self.assertRaises(ValueError):
+            apply_tattoo_preset(_FakeIPCClient(), "japanese_irezumi_greyscale", scope="bad_scope")
 
     def test_get_tattoo_preset_rejects_empty_or_unknown(self) -> None:
         with self.assertRaises(ValueError):

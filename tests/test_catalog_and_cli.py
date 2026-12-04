@@ -1365,8 +1365,26 @@ class TestCatalogAndCli(unittest.TestCase):
                 self.assertEqual(rc_list, 0)
                 mock_ipc_cls.assert_not_called()
                 out = stdout_list.getvalue()
-                self.assertIn("japanese_irezumi_greyscale", out)
+                for pid in (
+                    "japanese_irezumi_greyscale",
+                    "japanese_irezumi_color",
+                    "tribal_geometry_blackwork",
+                    "chicano_street_greyscale",
+                    "predator_beast_greyscale",
+                    "predator_beast_color",
+                    "dark_gothic_greyscale",
+                    "american_traditional_color",
+                ):
+                    self.assertIn(pid, out)
                 self.assertIn("65 slots", out)
+                self.assertIn("Total tattoo presets: 8", out)
+
+                stdout_legs = io.StringIO()
+                with patch("sys.stdout", stdout_legs):
+                    rc_legs = nba2k17_mod.main(["tattoos", "preset", "list", "--scope", "legs_addon"])
+                self.assertEqual(rc_legs, 0)
+                mock_ipc_cls.assert_not_called()
+                self.assertIn("30 slots", stdout_legs.getvalue())
 
             with patch.object(nba2k17_mod, "IPCClient") as mock_ipc_cls:
                 sent: list[tuple[str, dict | None]] = []
@@ -1417,7 +1435,89 @@ class TestCatalogAndCli(unittest.TestCase):
                 self.assertEqual(len(sent), 65)
                 self.assertTrue(all(cmd == "tattoo_inject" for cmd, _ in sent))
 
-                # Unknown preset fails cleanly with rc=1 without sending IPC
+                # Apply --scope legs_addon defaults to skipping tattoo_clear (30 injects)
+                sent.clear()
+                stdout_legs_apply = io.StringIO()
+                with patch("sys.stdout", stdout_legs_apply):
+                    rc_legs_apply = nba2k17_mod.main(
+                        [
+                            "tattoos",
+                            "preset",
+                            "apply",
+                            "tribal_geometry_blackwork",
+                            "--scope",
+                            "legs_addon",
+                            "--ipc-dir",
+                            str(ipc_dir),
+                        ]
+                    )
+                self.assertEqual(rc_legs_apply, 0)
+                self.assertEqual(len(sent), 30)
+                self.assertTrue(all(cmd == "tattoo_inject" for cmd, _ in sent))
+                self.assertIn("30 tattoo", stdout_legs_apply.getvalue())
+
+                # Apply --scope legs_addon --replace-existing forces tattoo_clear + 30 injects
+                sent.clear()
+                stdout_legs_rep = io.StringIO()
+                with patch("sys.stdout", stdout_legs_rep):
+                    rc_legs_rep = nba2k17_mod.main(
+                        [
+                            "tattoos",
+                            "preset",
+                            "apply",
+                            "tribal_geometry_blackwork",
+                            "--scope",
+                            "legs_addon",
+                            "--replace-existing",
+                            "--ipc-dir",
+                            str(ipc_dir),
+                        ]
+                    )
+                self.assertEqual(rc_legs_rep, 0)
+                self.assertEqual(sent[0][0], "tattoo_clear")
+                self.assertEqual(len(sent), 31)
+                self.assertIn("cleared=1", stdout_legs_rep.getvalue())
+
+                # Apply --scope full_body clears first + 95 injects
+                sent.clear()
+                stdout_full = io.StringIO()
+                with patch("sys.stdout", stdout_full):
+                    rc_full = nba2k17_mod.main(
+                        [
+                            "tattoos",
+                            "preset",
+                            "apply",
+                            "predator_beast_color",
+                            "--scope",
+                            "full_body",
+                            "--ipc-dir",
+                            str(ipc_dir),
+                        ]
+                    )
+                self.assertEqual(rc_full, 0)
+                self.assertEqual(sent[0][0], "tattoo_clear")
+                self.assertEqual(len(sent), 96)
+                self.assertIn("95 tattoo", stdout_full.getvalue())
+
+                # Unknown preset or invalid scope fails cleanly with rc=1 without sending IPC
+                sent.clear()
+                stderr_bad_scope = io.StringIO()
+                with patch("sys.stderr", stderr_bad_scope):
+                    rc_bad_scope = nba2k17_mod.main(
+                        [
+                            "tattoos",
+                            "preset",
+                            "apply",
+                            "japanese_irezumi_greyscale",
+                            "--scope",
+                            "bogus_scope",
+                            "--ipc-dir",
+                            str(ipc_dir),
+                        ]
+                    )
+                self.assertEqual(rc_bad_scope, 1)
+                self.assertEqual(len(sent), 0)
+                self.assertIn("Unknown tattoo preset scope", stderr_bad_scope.getvalue())
                 sent.clear()
                 stderr_bad = io.StringIO()
                 with patch("sys.stderr", stderr_bad):

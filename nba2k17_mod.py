@@ -30,7 +30,11 @@ from mod_cli.catalog import (
 )
 from mod_cli.ipc_client import IPCClient
 from mod_cli.save_backup import backup_saves, restore_saves
-from mod_cli.tattoo_presets import apply_tattoo_preset, list_tattoo_presets
+from mod_cli.tattoo_presets import (
+    apply_tattoo_preset,
+    list_tattoo_presets,
+    resolve_tattoo_preset_scope,
+)
 from mod_cli.web_ui import run_web_ui
 from mod_cli.wine_reg import install_dinput8_override, restore_user_reg
 
@@ -762,24 +766,38 @@ def _cmd_tattoos_clear(args: argparse.Namespace) -> int:
 
 
 def _cmd_tattoos_preset_list(args: argparse.Namespace) -> int:
-    del args
-    presets = list_tattoo_presets()
+    try:
+        resolved_scope = resolve_tattoo_preset_scope(args.scope)
+        presets = list_tattoo_presets(scope=resolved_scope)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
     for preset in presets:
+        scope_summary = ", ".join(f"{k}={v}" for k, v in preset["scopes"].items())
         print(
             f"[{preset['id']}] {preset['name']} — {preset['subtitle']} "
-            f"({preset['slot_count']} slots)"
+            f"({preset['slot_count']} slots | scopes: {scope_summary})"
         )
-    print(f"Total tattoo presets: {len(presets)}")
+    print(f"Total tattoo presets: {len(presets)} (scope={resolved_scope})")
     return 0
 
 
 def _cmd_tattoos_preset_apply(args: argparse.Namespace) -> int:
+    if args.keep_existing:
+        clear_existing: bool | None = False
+    elif args.replace_existing:
+        clear_existing = True
+    else:
+        clear_existing = None
+
     client = IPCClient(Path(args.ipc_dir))
     try:
         res = apply_tattoo_preset(
             client,
             args.preset_id,
-            clear_existing=not args.keep_existing,
+            clear_existing=clear_existing,
+            scope=args.scope,
         )
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
@@ -796,7 +814,7 @@ def _cmd_tattoos_preset_apply(args: argparse.Namespace) -> int:
         return 1
 
     print(
-        f"Applied tattoo preset '{res['id']}' ({res['applied_tattoos']} tattoo(s), "
+        f"Applied tattoo preset '{res['id']}' [{res['scope']}] ({res['applied_tattoos']} tattoo(s), "
         f"cleared={res['cleared']})."
     )
     return 0
@@ -1033,14 +1051,30 @@ def build_parser() -> argparse.ArgumentParser:
     tat_preset_sub = p_tat_preset.add_subparsers(dest="tattoos_preset_cmd", required=True)
 
     p_tat_preset_list = tat_preset_sub.add_parser("list", help="List available built-in tattoo presets")
+    p_tat_preset_list.add_argument(
+        "--scope",
+        default="upper_body",
+        help="Body scope to preview slot counts for (upper_body|full_body|sleeves_only|legs_addon)",
+    )
     p_tat_preset_list.set_defaults(func=_cmd_tattoos_preset_list)
 
     p_tat_preset_apply = tat_preset_sub.add_parser("apply", help="Apply a built-in tattoo preset")
     p_tat_preset_apply.add_argument("preset_id", help="Built-in tattoo preset ID")
     p_tat_preset_apply.add_argument(
+        "--scope",
+        default="upper_body",
+        help="Body coverage scope (upper_body|full_body|sleeves_only|legs_addon; default: upper_body)",
+    )
+    clear_group = p_tat_preset_apply.add_mutually_exclusive_group()
+    clear_group.add_argument(
         "--keep-existing",
         action="store_true",
         help="Append preset tattoos instead of clearing existing slots first",
+    )
+    clear_group.add_argument(
+        "--replace-existing",
+        action="store_true",
+        help="Clear existing tattoos first (even when applying legs_addon)",
     )
     p_tat_preset_apply.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
     p_tat_preset_apply.set_defaults(func=_cmd_tattoos_preset_apply)

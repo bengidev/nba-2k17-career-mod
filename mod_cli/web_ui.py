@@ -40,7 +40,13 @@ from mod_cli.catalog import (
 from mod_cli.ipc_client import IPCClient
 from mod_cli.save_backup import backup_saves
 from mod_cli.superstars import get_superstar_pack, list_superstar_packs
-from mod_cli.tattoo_presets import apply_tattoo_preset, get_tattoo_preset, list_tattoo_presets
+from mod_cli.tattoo_presets import (
+    TATTOO_PRESET_SCOPES,
+    apply_tattoo_preset,
+    get_tattoo_preset,
+    list_tattoo_presets,
+    resolve_tattoo_preset_scope,
+)
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -322,7 +328,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             "/api/accessories": lambda: self._handle_get_accessories(query),
             "/api/shoes": lambda: self._handle_get_shoes(query),
             "/api/tattoos": lambda: self._handle_get_tattoos(query),
-            "/api/tattoos/presets": lambda: self._handle_get_tattoo_presets(),
+            "/api/tattoos/presets": lambda: self._handle_get_tattoo_presets(query),
             "/api/superstars": lambda: self._handle_get_superstars(),
         }
         handler = routes.get(path)
@@ -912,20 +918,41 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             return _ipc_error_status(err), {"ok": False, "error": err}
         return 200, {"ok": True, "cleared": resp.get("cleared", 0)}
 
-    def _handle_get_tattoo_presets(self) -> tuple[int, dict[str, Any]]:
-        return 200, {"ok": True, "presets": list_tattoo_presets()}
+    def _handle_get_tattoo_presets(self, query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+        raw_scope = (query.get("scope", [""])[0] or "").strip()
+        resolved_scope = resolve_tattoo_preset_scope(raw_scope or "upper_body")
+        return 200, {
+            "ok": True,
+            "scope": resolved_scope,
+            "scopes": TATTOO_PRESET_SCOPES,
+            "presets": list_tattoo_presets(scope=resolved_scope),
+        }
 
     def _handle_post_tattoos_presets_apply(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         preset_id = str(body.get("id", "")).strip()
-        get_tattoo_preset(preset_id)
-        clear_existing = body.get("clear_existing", True)
-        if not isinstance(clear_existing, bool):
-            raise ValueError(f"Invalid 'clear_existing' value {clear_existing!r}: expected boolean")
+        raw_scope = body.get("scope", "upper_body")
+        resolved_scope = (
+            "upper_body"
+            if raw_scope is None or raw_scope == ""
+            else resolve_tattoo_preset_scope(str(raw_scope))
+        )
+        get_tattoo_preset(preset_id, scope=resolved_scope)
+
+        clear_existing: bool | None
+        if "clear_existing" in body and body["clear_existing"] is not None:
+            if not isinstance(body["clear_existing"], bool):
+                raise ValueError(
+                    f"Invalid 'clear_existing' value {body['clear_existing']!r}: expected boolean"
+                )
+            clear_existing = body["clear_existing"]
+        else:
+            clear_existing = None
 
         res = apply_tattoo_preset(
             self._client(),
             preset_id,
             clear_existing=clear_existing,
+            scope=resolved_scope,
         )
         if not res.get("ok"):
             err = str(res.get("error", "tattoo_inject_failed"))
@@ -1676,13 +1703,22 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <div class="between" style="margin-bottom: 12px;">
         <div>
-          <h3>Tattoo Presets (1-Click Full Layouts)</h3>
-          <div class="muted">Pre-calibrated non-overlapping tattoo layouts using NBA 2K17 UV bounds. Save MyCAREER in-game afterward to persist.</div>
+          <h3>Tattoo Presets (8 Themes × 4 Body Scopes)</h3>
+          <div class="muted">Pre-calibrated dense tattoo layouts using NBA 2K17 UV bounds. Save MyCAREER in-game afterward to persist.</div>
         </div>
-        <label class="row" style="font-size: 12px; color: var(--muted); cursor: pointer;">
-          <input id="tattoo-preset-clear" type="checkbox" checked />
-          Replace existing tattoos before applying
-        </label>
+        <div class="row" style="gap: 12px;">
+          <label class="row" style="font-size: 12px; color: var(--muted); cursor: pointer;">
+            <input id="tattoo-preset-clear" type="checkbox" checked />
+            Replace existing tattoos (for Upper Body &amp; Sleeves; Full Body always replaces; + Add Legs keeps existing)
+          </label>
+          <input id="tattoo-preset-search" type="text" placeholder="Filter theme, motif, or style..." style="min-width: 220px;" />
+        </div>
+      </div>
+      <div id="tattoo-style-pills" class="pills">
+        <button class="pill active" data-tat-style="">All Themes</button>
+        <button class="pill" data-tat-style="greyscale">Greyscale</button>
+        <button class="pill" data-tat-style="color">Full Color</button>
+        <button class="pill" data-tat-style="blackwork">Blackwork</button>
       </div>
       <div id="tattoo-presets-grid" class="superstar-grid">
         <div class="card muted">Open this tab to load Tattoo Presets...</div>
@@ -1758,6 +1794,7 @@ const state = {
   shoes: [],
   tattooCatalog: [],
   tattooPresets: [],
+  tattooPresetStyle: '',
   roster: [],
   superstars: [],
 };
@@ -2271,6 +2308,12 @@ document.getElementById('btn-tattoo-clear').addEventListener('click', async () =
 document.getElementById('tattoo-search').addEventListener('input', loadTattoos);
 document.getElementById('btn-tattoo-reload').addEventListener('click', loadTattoos);
 
+const TATTOO_STYLE_LABELS = {
+  greyscale: 'Greyscale',
+  color: 'Full Color',
+  blackwork: 'Blackwork',
+};
+
 async function loadTattooPresets() {
   try {
     const data = await api('/api/tattoos/presets');
@@ -2285,45 +2328,75 @@ async function loadTattooPresets() {
 function renderTattooPresets() {
   const grid = document.getElementById('tattoo-presets-grid');
   if (!grid) return;
-  if (!state.tattooPresets.length) {
-    grid.innerHTML = '<div class="card muted">No tattoo presets available.</div>';
+  const needle = (document.getElementById('tattoo-preset-search')?.value || '').trim().toLowerCase();
+  const filtered = state.tattooPresets.filter(p => {
+    if (state.tattooPresetStyle && p.style !== state.tattooPresetStyle) return false;
+    if (!needle) return true;
+    const hay = `${p.name} ${p.subtitle} ${p.style || ''} ${(p.highlights || []).join(' ')}`.toLowerCase();
+    return hay.includes(needle);
+  });
+  if (!filtered.length) {
+    grid.innerHTML = '<div class="card muted">No matching tattoo presets.</div>';
     return;
   }
-  grid.innerHTML = state.tattooPresets.map(p => `
+  grid.innerHTML = filtered.map(p => {
+    const scopes = p.scopes || {};
+    const styleLabel = TATTOO_STYLE_LABELS[p.style] || p.style || 'Preset';
+    return `
     <div class="superstar-card" style="border-top-color: ${esc(p.accent || '#64748b')};">
       <div>
         <div class="between">
           <h3>${esc(p.name)}</h3>
-          <span class="badge mono">${esc(p.slot_count)} slots</span>
+          <span class="badge">${esc(styleLabel)}</span>
         </div>
         <div class="superstar-sub">${esc(p.subtitle)}</div>
         <ul class="superstar-list">
           ${(p.highlights || []).map(h => `<li>${esc(h)}</li>`).join('')}
         </ul>
       </div>
-      <div class="row">
-        <button class="btn primary sm" data-tat-preset-id="${esc(p.id)}">Apply Preset</button>
+      <div class="row" style="flex-wrap: wrap;">
+        <button class="btn primary sm" data-tat-preset-id="${esc(p.id)}" data-tat-scope="upper_body">Upper Body (${esc(scopes.upper_body ?? p.slot_count)})</button>
+        <button class="btn sm" data-tat-preset-id="${esc(p.id)}" data-tat-scope="full_body">Full Body (${esc(scopes.full_body ?? 95)})</button>
+        <button class="btn sm" data-tat-preset-id="${esc(p.id)}" data-tat-scope="sleeves_only">Sleeves (${esc(scopes.sleeves_only ?? 30)})</button>
+        <button class="btn sm" data-tat-preset-id="${esc(p.id)}" data-tat-scope="legs_addon">+ Add Legs (${esc(scopes.legs_addon ?? 30)})</button>
       </div>
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
 }
+
+document.getElementById('tattoo-preset-search')?.addEventListener('input', renderTattooPresets);
+document.getElementById('tattoo-style-pills')?.addEventListener('click', (ev) => {
+  const pill = ev.target.closest('button[data-tat-style]');
+  if (!pill) return;
+  state.tattooPresetStyle = pill.dataset.tatStyle || '';
+  document.querySelectorAll('#tattoo-style-pills button[data-tat-style]').forEach(b => {
+    b.classList.toggle('active', b === pill);
+  });
+  renderTattooPresets();
+});
 
 document.getElementById('tattoo-presets-grid')?.addEventListener('click', async (ev) => {
   const btn = ev.target.closest('button[data-tat-preset-id]');
   if (!btn) return;
   const presetId = btn.dataset.tatPresetId;
+  const scope = btn.dataset.tatScope || 'upper_body';
+  const card = btn.closest('.superstar-card');
+  const buttons = card ? Array.from(card.querySelectorAll('button')) : [btn];
   const origText = btn.textContent;
-  btn.disabled = true;
+  buttons.forEach(b => { b.disabled = true; });
   btn.textContent = 'Applying...';
   try {
-    const clearExisting = Boolean(document.getElementById('tattoo-preset-clear')?.checked);
-    const res = await api('/api/tattoos/presets/apply', 'POST', { id: presetId, clear_existing: clearExisting });
-    toast(`Applied ${res.name} (${res.applied_tattoos} tattoos)`, 'ok');
+    let clearExisting;
+    if (scope === 'full_body') clearExisting = true;
+    else if (scope === 'legs_addon') clearExisting = false;
+    else clearExisting = Boolean(document.getElementById('tattoo-preset-clear')?.checked);
+    const res = await api('/api/tattoos/presets/apply', 'POST', { id: presetId, scope, clear_existing: clearExisting });
+    toast(`Applied ${res.name} (${res.scope_label || scope}: ${res.applied_tattoos} tattoos)`, 'ok');
     loadTattoos();
   } catch (err) {
     toast('Preset failed: ' + err.message, 'err');
   } finally {
-    btn.disabled = false;
+    buttons.forEach(b => { b.disabled = false; });
     btn.textContent = origText;
   }
 });

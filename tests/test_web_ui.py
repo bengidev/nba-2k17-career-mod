@@ -488,12 +488,27 @@ class TestWebUI(unittest.TestCase):
                     # Tattoo Presets API & UI
                     self.assertIn("tattoo-presets-grid", html)
                     self.assertIn("/api/tattoos/presets/apply", html)
+                    self.assertIn('data-tat-style="blackwork"', html)
+                    self.assertIn('data-tat-scope="full_body"', html)
+                    self.assertIn('data-tat-scope="legs_addon"', html)
 
                     code, tp_res = self._request(base_url, "GET", "/api/tattoos/presets")
                     self.assertEqual(code, 200)
                     self.assertTrue(tp_res["ok"])
+                    self.assertEqual(tp_res["scope"], "upper_body")
+                    self.assertEqual(set(tp_res["scopes"]), {"upper_body", "full_body", "sleeves_only", "legs_addon"})
+                    self.assertEqual(len(tp_res["presets"]), 8)
                     self.assertEqual(tp_res["presets"][0]["id"], "japanese_irezumi_greyscale")
                     self.assertEqual(tp_res["presets"][0]["slot_count"], 65)
+
+                    code, tp_sleeves = self._request(base_url, "GET", "/api/tattoos/presets?scope=sleeves_only")
+                    self.assertEqual(code, 200)
+                    self.assertEqual(tp_sleeves["scope"], "sleeves_only")
+                    self.assertTrue(all(p["slot_count"] == 30 for p in tp_sleeves["presets"]))
+                    self.assertTrue(all(p["zones"] == ["left_arm", "right_arm"] for p in tp_sleeves["presets"]))
+
+                    code, _ = self._request(base_url, "GET", "/api/tattoos/presets?scope=bad_scope")
+                    self.assertEqual(code, 400)
 
                     sent_ss_cmds.clear()
                     code, tp_apply = self._request(
@@ -520,11 +535,44 @@ class TestWebUI(unittest.TestCase):
                     self.assertNotIn("tattoo_clear", sent_ss_cmds)
                     self.assertEqual(len(sent_ss_cmds), 65)
 
+                    sent_ss_cmds.clear()
+                    code, tp_legs = self._request(
+                        base_url,
+                        "POST",
+                        "/api/tattoos/presets/apply",
+                        {"id": "tribal_geometry_blackwork", "scope": "legs_addon"},
+                    )
+                    self.assertEqual(code, 200)
+                    self.assertEqual(tp_legs["scope"], "legs_addon")
+                    self.assertEqual(tp_legs["applied_tattoos"], 30)
+                    self.assertNotIn("tattoo_clear", sent_ss_cmds)
+                    self.assertEqual(len(sent_ss_cmds), 30)
+
+                    sent_ss_cmds.clear()
+                    code, tp_full = self._request(
+                        base_url,
+                        "POST",
+                        "/api/tattoos/presets/apply",
+                        {"id": "japanese_irezumi_color", "scope": "full_body"},
+                    )
+                    self.assertEqual(code, 200)
+                    self.assertEqual(tp_full["scope"], "full_body")
+                    self.assertEqual(tp_full["applied_tattoos"], 95)
+                    self.assertEqual(sent_ss_cmds[0], "tattoo_clear")
+                    self.assertEqual(len(sent_ss_cmds), 96)
+
                     code, _ = self._request(
                         base_url,
                         "POST",
                         "/api/tattoos/presets/apply",
                         {"id": "nonexistent"},
+                    )
+                    self.assertEqual(code, 400)
+                    code, _ = self._request(
+                        base_url,
+                        "POST",
+                        "/api/tattoos/presets/apply",
+                        {"id": "japanese_irezumi_greyscale", "scope": "bad_scope"},
                     )
                     self.assertEqual(code, 400)
                     code, _ = self._request(

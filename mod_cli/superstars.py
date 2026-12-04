@@ -1,19 +1,16 @@
-"""Built-in NBA Superstar Preset Packs (animations, accessories, colors, shoes, and optional tattoos)."""
+"""Built-in NBA Superstar Preset Packs (animations, accessories, colors, and shoes)."""
 
 from __future__ import annotations
 
-import math
 from copy import deepcopy
 from typing import Any
 
 from mod_cli.catalog import (
     ACCESSORY_SLOTS,
     ANIMATION_SLOTS,
-    resolve_tattoo_zone,
     validate_accessory_slot_value,
     validate_animation_slot_value,
     validate_shoe_id,
-    validate_tattoo_id,
 )
 
 _ANIM_DEFAULTS: dict[str, int] = {
@@ -54,7 +51,6 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
             "Shoe: Air Jordan XI (#510)",
         ],
         "shoe": {"shoe_id": 510, "name": "Air Jordan XI"},
-        "tattoos": (),
         "animations": _base_animations({
             "shot_timing": 1,
             "shot_release": 169,
@@ -146,10 +142,6 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
             "Shoe: Kobe XI (#226)",
         ],
         "shoe": {"shoe_id": 226, "name": "Kobe XI"},
-        "tattoos": (
-            {"zone": "right_arm", "tattoo_id": 6, "x": 0.13, "y": -0.27, "scale": 0.36, "rotation": 0.0},
-            {"zone": "right_arm", "tattoo_id": 106, "x": 0.13, "y": -0.12, "scale": 0.30, "rotation": 0.0},
-        ),
         "animations": _base_animations({
             "shot_timing": 1,
             "shot_release": 140,
@@ -237,7 +229,6 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
             "Shoe: Curry 3 (#4012)",
         ],
         "shoe": {"shoe_id": 4012, "name": "Curry 3"},
-        "tattoos": (),
         "animations": _base_animations({
             "shot_timing": 1,
             "shot_release": 144,
@@ -320,12 +311,6 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
             "Shoe: Lebron Soldier 10 (#1065)",
         ],
         "shoe": {"shoe_id": 1065, "name": "Lebron Soldier 10"},
-        "tattoos": (
-            {"zone": "chest", "tattoo_id": 75, "x": 0.0, "y": 0.04, "scale": 0.30, "rotation": 0.0},
-            {"zone": "back", "tattoo_id": 74, "x": 0.0, "y": 0.08, "scale": 0.34, "rotation": 0.0},
-            {"zone": "left_arm", "tattoo_id": 16, "x": 0.21, "y": -0.27, "scale": 0.36, "rotation": 0.0},
-            {"zone": "right_arm", "tattoo_id": 16, "x": 0.13, "y": -0.27, "scale": 0.36, "rotation": 0.0},
-        ),
         "animations": _base_animations({
             "shot_timing": 0,
             "shot_release": 166,
@@ -417,10 +402,6 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
             "Shoe: KD 9 (#1067)",
         ],
         "shoe": {"shoe_id": 1067, "name": "KD 9"},
-        "tattoos": (
-            {"zone": "chest", "tattoo_id": 18, "x": 0.0, "y": 0.02, "scale": 0.34, "rotation": 0.0},
-            {"zone": "back", "tattoo_id": 161, "x": 0.0, "y": 0.05, "scale": 0.34, "rotation": 0.0},
-        ),
         "animations": _base_animations({
             "shot_timing": 0,
             "shot_release": 148,
@@ -505,10 +486,6 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
             "Shoe: Kyrie 2 (#221)",
         ],
         "shoe": {"shoe_id": 221, "name": "Kyrie 2"},
-        "tattoos": (
-            {"zone": "left_arm", "tattoo_id": 14, "x": 0.21, "y": -0.27, "scale": 0.34, "rotation": 0.0},
-            {"zone": "right_arm", "tattoo_id": 92, "x": 0.13, "y": -0.27, "scale": 0.32, "rotation": 0.0},
-        ),
         "animations": _base_animations({
             "shot_timing": 1,
             "shot_release": 165,
@@ -592,7 +569,6 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
             "Shoe: Air Jordan XXXI (#5030)",
         ],
         "shoe": {"shoe_id": 5030, "name": "Air Jordan XXXI"},
-        "tattoos": (),
         "animations": _base_animations({
             "shot_timing": 1,
             "shot_release": 203,
@@ -685,7 +661,6 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
             "Shoe: Crazylight Boost 2.5 (#235)",
         ],
         "shoe": {"shoe_id": 235, "name": "Crazylight Boost 2.5"},
-        "tattoos": (),
         "animations": _base_animations({
             "shot_timing": 0,
             "shot_release": 161,
@@ -768,7 +743,6 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
             "Shoe: Way of Wade 3 (#1845)",
         ],
         "shoe": {"shoe_id": 1845, "name": "Way of Wade 3"},
-        "tattoos": (),
         "animations": _base_animations({
             "shot_timing": 1,
             "shot_release": 198,
@@ -857,10 +831,6 @@ SUPERSTAR_PACKS: tuple[dict[str, Any], ...] = (
             "Shoe: Shaq Attaq IV (#3006)",
         ],
         "shoe": {"shoe_id": 3006, "name": "Shaq Attaq IV"},
-        "tattoos": (
-            {"zone": "left_arm", "tattoo_id": 86, "x": 0.21, "y": -0.27, "scale": 0.36, "rotation": 0.0},
-            {"zone": "right_arm", "tattoo_id": 160, "x": 0.13, "y": -0.27, "scale": 0.32, "rotation": 0.0},
-        ),
         "animations": _base_animations({
             "shot_timing": 3,
             "shot_release": 182,
@@ -959,7 +929,7 @@ def get_superstar_pack(pack_id: str) -> dict[str, Any]:
 
 
 def validate_all_superstar_packs() -> None:
-    """Validate that every superstar pack has valid animation, accessory, shoe, and tattoo values."""
+    """Validate that every superstar pack has valid animation, accessory, and shoe values."""
     for pack in SUPERSTAR_PACKS:
         anims = pack.get("animations", {})
         if len(anims) != len(ANIMATION_SLOTS):
@@ -977,12 +947,3 @@ def validate_all_superstar_packs() -> None:
             validate_accessory_slot_value(slot, val)
         shoe = pack.get("shoe", {})
         validate_shoe_id(shoe["shoe_id"])
-        for tat in pack.get("tattoos", ()):
-            resolve_tattoo_zone(tat["zone"])
-            validate_tattoo_id(tat["tattoo_id"])
-            for coord in ("x", "y", "scale", "rotation"):
-                val = float(tat[coord])
-                if not math.isfinite(val):
-                    raise ValueError(
-                        f"Superstar pack {pack['id']!r} tattoo coordinate {coord!r} must be finite"
-                    )

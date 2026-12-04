@@ -5,24 +5,19 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 from pathlib import Path
 import sys
 from typing import Sequence
 
 from mod_cli.build_dll import build_dinput8_dll
 from mod_cli.catalog import (
-    TATTOO_ZONES,
     get_accessory_slot,
     list_accessory_slots,
     list_animation_slots,
     list_presets,
     list_shoes,
-    list_tattoos,
     load_preset,
     resolve_shoe_id,
-    resolve_tattoo_id,
-    resolve_tattoo_zone,
     save_preset,
     validate_accessory_slot_value,
     validate_animation_slot_value,
@@ -142,7 +137,6 @@ def _cmd_catalog_refresh(args: argparse.Namespace) -> int:
     commands = (
         ("catalog_refresh", "Animation catalog"),
         ("shoe_catalog_refresh", "Shoe catalog"),
-        ("tattoo_catalog_refresh", "Tattoo catalog"),
     )
     failures: list[str] = []
     for cmd, label in commands:
@@ -610,156 +604,6 @@ def _cmd_shoes_unlock(args: argparse.Namespace) -> int:
     )
 
 
-DEFAULT_TATTOO_SLOT_COUNT = 100
-
-
-def _cmd_tattoos_unlock(args: argparse.Namespace) -> int:
-    return _toggle_unlock_flag(
-        ipc_dir=Path(args.ipc_dir),
-        config_key="unlock_tattoos_menu",
-        ipc_cmd="tattoo_unlock",
-        label="Tattoos",
-        state=args.state,
-    )
-
-
-def _cmd_tattoos_list(args: argparse.Namespace) -> int:
-    ipc_dir = Path(args.ipc_dir)
-    cache_path = ipc_dir / "catalog_cache.json"
-    exe_bak_path = DEFAULT_GAME_DIR / "NBA2K17.exe.bak"
-    try:
-        tattoos = list_tattoos(
-            search=args.search,
-            cache_path=cache_path,
-            exe_bak_path=exe_bak_path,
-        )
-    except (ValueError, json.JSONDecodeError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    for entry in tattoos:
-        name = entry["name"]
-        path = entry.get("path", "")
-        if path and path != name:
-            print(f"[{entry['id']}] {name} ({path})")
-        else:
-            print(f"[{entry['id']}] {name}")
-    print(f"Total tattoos: {len(tattoos)}")
-    return 0
-
-
-def _cmd_tattoos_slots(args: argparse.Namespace) -> int:
-    client = IPCClient(Path(args.ipc_dir))
-    resp = client.send_command("tattoo_slots")
-    if not resp.get("ok"):
-        print(f"Tattoo slots failed: {resp.get('error', 'unknown_error')}", file=sys.stderr)
-        return 1
-
-    slots = resp.get("slots", [])
-    for entry in slots:
-        zone_id = int(entry.get("zone", -1))
-        zone_name = TATTOO_ZONES.get(zone_id, f"zone_{zone_id}")
-        iff = entry.get("iff", "")
-        iff_part = f" iff={iff}" if iff else ""
-        print(
-            f"slot {entry.get('slot')}: id={entry.get('tattoo_id')} zone={zone_name}({zone_id}) "
-            f"pos=({entry.get('x')}, {entry.get('y')}) "
-            f"scale=({entry.get('scale_x')}, {entry.get('scale_y')}) "
-            f"rot={entry.get('rotation')}{iff_part}"
-        )
-    count = int(resp.get("count", len(slots)))
-    max_slots = int(resp.get("max_slots", DEFAULT_TATTOO_SLOT_COUNT))
-    print(f"Occupied slots: {count}/{max_slots}")
-    return 0
-
-
-def _cmd_tattoos_inject(args: argparse.Namespace) -> int:
-    ipc_dir = Path(args.ipc_dir)
-    cache_path = ipc_dir / "catalog_cache.json"
-    exe_bak_path = DEFAULT_GAME_DIR / "NBA2K17.exe.bak"
-
-    try:
-        zone = resolve_tattoo_zone(args.zone)
-        tattoo_id = resolve_tattoo_id(
-            args.tattoo_id,
-            cache_path=cache_path,
-            exe_bak_path=exe_bak_path,
-        )
-    except (ValueError, json.JSONDecodeError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    payload: dict[str, object] = {"zone": zone, "tattoo_id": tattoo_id}
-
-    if args.slot is not None:
-        if args.slot < 0 or args.slot >= DEFAULT_TATTOO_SLOT_COUNT:
-            print(
-                f"Tattoo slot {args.slot} out of range (valid: 0..{DEFAULT_TATTOO_SLOT_COUNT - 1})",
-                file=sys.stderr,
-            )
-            return 1
-        payload["slot"] = args.slot
-
-    for field_name in ("x", "y", "scale", "rotation"):
-        val = getattr(args, field_name)
-        if val is not None:
-            if not math.isfinite(val):
-                print(f"Invalid --{field_name} {val!r}: expected finite float", file=sys.stderr)
-                return 1
-            payload[field_name] = float(val)
-
-    client = IPCClient(ipc_dir)
-    resp = client.send_command("tattoo_inject", payload)
-    if not resp.get("ok"):
-        print(f"Tattoo inject failed: {resp.get('error', 'unknown_error')}", file=sys.stderr)
-        return 1
-
-    zone_name = TATTOO_ZONES.get(zone, str(zone))
-    print(
-        f"Injected tattoo id={resp.get('tattoo_id', tattoo_id)} "
-        f"into zone={zone_name}({zone}) slot={resp.get('slot')} "
-        f"(occupied={resp.get('count')})."
-    )
-    return 0
-
-
-def _cmd_tattoos_remove(args: argparse.Namespace) -> int:
-    try:
-        slot_idx = int(str(args.slot).strip(), 0)
-    except ValueError:
-        print(f"Invalid slot {args.slot!r}: expected integer", file=sys.stderr)
-        return 1
-    if slot_idx < 0 or slot_idx >= DEFAULT_TATTOO_SLOT_COUNT:
-        print(
-            f"Tattoo slot {slot_idx} out of range (valid: 0..{DEFAULT_TATTOO_SLOT_COUNT - 1})",
-            file=sys.stderr,
-        )
-        return 1
-
-    client = IPCClient(Path(args.ipc_dir))
-    resp = client.send_command("tattoo_remove", {"slot": slot_idx})
-    if not resp.get("ok"):
-        print(f"Tattoo remove failed: {resp.get('error', 'unknown_error')}", file=sys.stderr)
-        return 1
-
-    print(
-        f"Removed tattoo slot {resp.get('removed_slot', slot_idx)} "
-        f"(remaining={resp.get('count', 0)})."
-    )
-    return 0
-
-
-def _cmd_tattoos_clear(args: argparse.Namespace) -> int:
-    client = IPCClient(Path(args.ipc_dir))
-    resp = client.send_command("tattoo_clear")
-    if not resp.get("ok"):
-        print(f"Tattoo clear failed: {resp.get('error', 'unknown_error')}", file=sys.stderr)
-        return 1
-
-    print(f"Cleared {resp.get('cleared', 0)} tattoo slot(s).")
-    return 0
-
-
 def _cmd_menus_unlock(args: argparse.Namespace) -> int:
     return _toggle_unlock_flag(
         ipc_dir=Path(args.ipc_dir),
@@ -945,47 +789,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_shoes_unlock.add_argument("state", choices=["on", "off"], help="Toggle shoe unlock (on|off)")
     p_shoes_unlock.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
     p_shoes_unlock.set_defaults(func=_cmd_shoes_unlock)
-
-    p_tattoos = sub.add_parser("tattoos", help="Inspect, unlock, and edit MyPLAYER tattoos")
-    tattoos_sub = p_tattoos.add_subparsers(dest="tattoos_cmd", required=True)
-
-    p_tat_unlock = tattoos_sub.add_parser("unlock", help="Enable or disable offline tattoos menu unlock")
-    p_tat_unlock.add_argument("state", choices=["on", "off"], help="Toggle tattoos unlock (on|off)")
-    p_tat_unlock.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
-    p_tat_unlock.set_defaults(func=_cmd_tattoos_unlock)
-
-    p_tat_list = tattoos_sub.add_parser("list", help="List available tattoos from catalog cache or .rdata")
-    p_tat_list.add_argument("--search", default="", help="Filter tattoos by search query")
-    p_tat_list.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
-    p_tat_list.set_defaults(func=_cmd_tattoos_list)
-
-    p_tat_slots = tattoos_sub.add_parser("slots", help="List active MyPLAYER tattoo slots")
-    p_tat_slots.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
-    p_tat_slots.set_defaults(func=_cmd_tattoos_slots)
-
-    p_tat_inject = tattoos_sub.add_parser("inject", help="Inject or overwrite a tattoo in UserDataTattoos")
-    p_tat_inject.add_argument("--id", dest="tattoo_id", required=True, help="Tattoo ID (1..1163) or name")
-    p_tat_inject.add_argument(
-        "--zone",
-        required=True,
-        help="Body zone (0..6 or chest|back|left_arm|right_arm|left_leg|right_leg|head_neck)",
-    )
-    p_tat_inject.add_argument("--x", type=float, default=None, help="Horizontal position offset")
-    p_tat_inject.add_argument("--y", type=float, default=None, help="Vertical position offset")
-    p_tat_inject.add_argument("--scale", type=float, default=None, help="Uniform tattoo scale")
-    p_tat_inject.add_argument("--rotation", type=float, default=None, help="Rotation angle")
-    p_tat_inject.add_argument("--slot", type=int, default=None, help="Optional target slot index (0..99)")
-    p_tat_inject.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
-    p_tat_inject.set_defaults(func=_cmd_tattoos_inject)
-
-    p_tat_remove = tattoos_sub.add_parser("remove", help="Remove a tattoo slot and compact remaining slots")
-    p_tat_remove.add_argument("slot", help="Occupied tattoo slot index (0..99)")
-    p_tat_remove.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
-    p_tat_remove.set_defaults(func=_cmd_tattoos_remove)
-
-    p_tat_clear = tattoos_sub.add_parser("clear", help="Clear all MyPLAYER tattoo slots")
-    p_tat_clear.add_argument("--ipc-dir", default=str(DEFAULT_IPC_DIR))
-    p_tat_clear.set_defaults(func=_cmd_tattoos_clear)
 
     p_menus = sub.add_parser("menus", help="Unlock offline MyCAREER appearance menus")
     menus_sub = p_menus.add_subparsers(dest="menus_cmd", required=True)

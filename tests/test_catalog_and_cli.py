@@ -15,29 +15,24 @@ from mod_cli.catalog import (
     ACCESSORY_SLOTS,
     ANIMATION_CATEGORIES,
     ANIMATION_SLOTS,
-    TATTOO_ZONES,
     CatalogResolver,
     list_accessory_slots,
     list_animation_slots,
     list_presets,
     list_shoes,
-    list_tattoos,
     load_preset,
     resolve_shoe_id,
-    resolve_tattoo_id,
-    resolve_tattoo_zone,
     save_preset,
     validate_accessory_slot_value,
     validate_animation_slot_value,
     validate_shoe_id,
-    validate_tattoo_id,
 )
 from mod_cli.ipc_client import IPCClient
 import nba2k17_mod
 
 
 class TestCatalogAndCli(unittest.TestCase):
-    def test_catalog_missing_cache_reports_first_run_and_allows_rdata_tattoos(self):
+    def test_catalog_missing_cache_reports_first_run(self):
         exe_bak = ROOT / "NBA 2K17" / "NBA2K17.exe.bak"
         self.assertTrue(exe_bak.exists(), f"Expected {exe_bak} to exist")
 
@@ -45,22 +40,11 @@ class TestCatalogAndCli(unittest.TestCase):
             missing_cache = Path(tmpdir) / "catalog_cache.json"
             resolver = CatalogResolver(cache_path=missing_cache, exe_path=exe_bak)
 
-            # Shoes / animations require live cache -> clear first-run guidance
-            shoes_res = resolver.list_category("shoes")
-            self.assertFalse(shoes_res["ok"])
-            self.assertIn("catalog refresh", shoes_res["message"].lower())
-
-            anims_res = resolver.list_category("animations")
-            self.assertFalse(anims_res["ok"])
-            self.assertIn("catalog refresh", anims_res["message"].lower())
-
-            # Tattoos fall back to extracting 167 hardcoded UTF-16LE paths from .rdata
-            tattoos_res = resolver.list_category("tattoos")
-            self.assertTrue(tattoos_res["ok"])
-            self.assertEqual(len(tattoos_res["items"]), 167)
-            self.assertTrue(
-                all(item["path"].startswith("pcreate/tattattoo_") for item in tattoos_res["items"])
-            )
+            # Shoes / animations / accessories require live cache -> clear first-run guidance
+            for cat in ("shoes", "animations", "accessories"):
+                res = resolver.list_category(cat)
+                self.assertFalse(res["ok"])
+                self.assertIn("catalog refresh", res["message"].lower())
 
             # Raw numeric IDs are accepted even without cache
             self.assertEqual(resolver.resolve_id("shoes", "1234"), 1234)
@@ -77,7 +61,6 @@ class TestCatalogAndCli(unittest.TestCase):
                 "player_count": 2,
                 "bypass_accessory_restrictions": True,
                 "bypass_shoe_restrictions": True,
-                "unlock_tattoos_menu": True,
             }
             (ipc_dir / "status.json").write_text(json.dumps(status_data), encoding="utf-8")
 
@@ -830,334 +813,7 @@ class TestCatalogAndCli(unittest.TestCase):
                 self.assertTrue(real_client.load_config()["bypass_shoe_restrictions"])
                 mock_ipc.send_command.assert_called_once_with("shoe_unlock", {"enable": True})
 
-    def test_tattoo_zones_and_catalog_resolution(self):
-        exe_bak = ROOT / "NBA 2K17" / "NBA2K17.exe.bak"
-        self.assertEqual(
-            TATTOO_ZONES,
-            {
-                0: "left_arm",
-                1: "right_arm",
-                2: "chest",
-                3: "back",
-                4: "left_leg",
-                5: "right_leg",
-                6: "head_neck",
-            },
-        )
-        for z_idx, z_name in TATTOO_ZONES.items():
-            self.assertEqual(resolve_tattoo_zone(z_idx), z_idx)
-            self.assertEqual(resolve_tattoo_zone(str(z_idx)), z_idx)
-            self.assertEqual(resolve_tattoo_zone(z_name), z_idx)
-        self.assertEqual(resolve_tattoo_zone("left-arm"), 0)
-        self.assertEqual(resolve_tattoo_zone("Right Arm"), 1)
-        self.assertEqual(resolve_tattoo_zone("chest"), 2)
-        self.assertEqual(resolve_tattoo_zone("back"), 3)
-        self.assertEqual(resolve_tattoo_zone("head/neck"), 6)
-        self.assertEqual(resolve_tattoo_zone("neck"), 6)
-
-        for bad_zone in (-1, 7, True, "", "torso", "99"):
-            with self.assertRaises(ValueError):
-                resolve_tattoo_zone(bad_zone)
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ipc_dir = Path(tmpdir) / "mod_ipc"
-            ipc_dir.mkdir(parents=True, exist_ok=True)
-            cache_path = ipc_dir / "catalog_cache.json"
-
-            # Raw numeric IDs 1..1163 work without any cache
-            self.assertEqual(resolve_tattoo_id("1", cache_path=cache_path, exe_bak_path=exe_bak), 1)
-            self.assertEqual(resolve_tattoo_id(1163, cache_path=cache_path, exe_bak_path=exe_bak), 1163)
-            for bad_id in ("0", "1164", "-1", True, ""):
-                with self.assertRaises(ValueError):
-                    resolve_tattoo_id(bad_id, cache_path=cache_path, exe_bak_path=exe_bak)
-            with self.assertRaises(ValueError):
-                validate_tattoo_id(0)
-
-            # Fallback to .rdata strings in NBA2K17.exe.bak when caches are absent
-            rdata_all = list_tattoos(cache_path=cache_path, exe_bak_path=exe_bak)
-            self.assertEqual(len(rdata_all), 167)
-            self.assertTrue(all(1 <= item["id"] <= 167 for item in rdata_all))
-            rdata_dragon = list_tattoos(search="dragon", cache_path=cache_path, exe_bak_path=exe_bak)
-            self.assertGreater(len(rdata_dragon), 1)
-            self.assertEqual(
-                resolve_tattoo_id(
-                    "tattattoo_anchor_heart_greyscale",
-                    cache_path=cache_path,
-                    exe_bak_path=exe_bak,
-                ),
-                1,
-            )
-            with self.assertRaises(ValueError):
-                resolve_tattoo_id("dragon", cache_path=cache_path, exe_bak_path=exe_bak)
-
-            # catalog_cache.json "tattoos" list takes precedence over .rdata
-            cache_path.write_text(
-                json.dumps(
-                    {
-                        "tattoos": [
-                            {"id": 500, "name": "pcreate/tattattoo_eagle_01_color.iff", "path": "pcreate/tattattoo_eagle_01_color.iff"},
-                            {"id": 501, "name": "pcreate/tattattoo_eagle_01_greyscale.iff", "path": "pcreate/tattattoo_eagle_01_greyscale.iff"},
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            self.assertEqual(
-                resolve_tattoo_id("eagle_01_color", cache_path=cache_path, exe_bak_path=exe_bak),
-                500,
-            )
-
-            # tattoo_catalog_cache.json takes precedence over catalog_cache.json
-            (ipc_dir / "tattoo_catalog_cache.json").write_text(
-                json.dumps(
-                    {
-                        "tattoos": [
-                            {"id": 777, "name": "pcreate/tattattoo_eagle_01_color.iff", "path": "pcreate/tattattoo_eagle_01_color.iff"},
-                            {"id": 888, "name": "pcreate/tattattoo_tiger_01_color.iff", "path": "pcreate/tattattoo_tiger_01_color.iff"},
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            self.assertEqual(
-                resolve_tattoo_id("eagle_01_color", cache_path=cache_path, exe_bak_path=exe_bak),
-                777,
-            )
-            self.assertEqual(
-                [t["id"] for t in list_tattoos(search="tiger", cache_path=cache_path, exe_bak_path=exe_bak)],
-                [888],
-            )
-
-    def test_cli_tattoos_unlock_list_slots_inject_remove_clear(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            ipc_dir = Path(tmpdir) / "mod_ipc"
-            ipc_dir.mkdir(parents=True, exist_ok=True)
-            (ipc_dir / "tattoo_catalog_cache.json").write_text(
-                json.dumps(
-                    {
-                        "tattoos": [
-                            {"id": 42, "name": "pcreate/tattattoo_dragon_01_color.iff", "path": "pcreate/tattattoo_dragon_01_color.iff"},
-                            {"id": 99, "name": "pcreate/tattattoo_rose_01_color.iff", "path": "pcreate/tattattoo_rose_01_color.iff"},
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-
-            # Offline `tattoos list` should not instantiate IPCClient
-            with patch.object(nba2k17_mod, "IPCClient") as mock_ipc_cls:
-                stdout_list = io.StringIO()
-                with patch("sys.stdout", stdout_list):
-                    rc = nba2k17_mod.main(
-                        ["tattoos", "list", "--search", "dragon", "--ipc-dir", str(ipc_dir)]
-                    )
-                self.assertEqual(rc, 0)
-                mock_ipc_cls.assert_not_called()
-                out = stdout_list.getvalue()
-                self.assertIn("[42] pcreate/tattattoo_dragon_01_color.iff", out)
-                self.assertNotIn("rose_01", out)
-                self.assertIn("Total tattoos: 1", out)
-
-            # Offline `tattoos unlock off` updates config.json atomically without sending IPC
-            stdout_unlock_off = io.StringIO()
-            with patch("sys.stdout", stdout_unlock_off):
-                rc_off = nba2k17_mod.main(
-                    ["tattoos", "unlock", "off", "--ipc-dir", str(ipc_dir)]
-                )
-            self.assertEqual(rc_off, 0)
-            self.assertFalse(IPCClient(ipc_dir).load_config()["unlock_tattoos_menu"])
-            self.assertEqual([p.name for p in ipc_dir.iterdir() if p.name.endswith(".tmp")], [])
-
-            with patch.object(nba2k17_mod, "IPCClient") as mock_ipc_cls:
-                mock_ipc = mock_ipc_cls.return_value
-                real_client = IPCClient(ipc_dir)
-                mock_ipc.load_config.side_effect = real_client.load_config
-                mock_ipc.save_config.side_effect = real_client.save_config
-                mock_ipc.read_status.return_value = {"active": True, "state": "career_loaded"}
-
-                def fake_send(cmd, payload=None):
-                    if cmd == "tattoo_unlock":
-                        return {"ok": True, "cmd": "tattoo_unlock", "enabled": payload["enable"]}
-                    if cmd == "tattoo_slots":
-                        return {
-                            "ok": True,
-                            "cmd": "tattoo_slots",
-                            "count": 1,
-                            "max_slots": 100,
-                            "slots": [
-                                {
-                                    "slot": 0,
-                                    "zone": 2,
-                                    "tattoo_id": 42,
-                                    "x": 0.1,
-                                    "y": -0.2,
-                                    "scale_x": 0.35,
-                                    "scale_y": 0.35,
-                                    "rotation": 15.0,
-                                    "iff": "pcreate/tattattoo_dragon_01_color.iff",
-                                }
-                            ],
-                        }
-                    if cmd == "tattoo_inject":
-                        return {
-                            "ok": True,
-                            "cmd": "tattoo_inject",
-                            "slot": payload.get("slot", 0),
-                            "zone": payload["zone"],
-                            "tattoo_id": payload["tattoo_id"],
-                            "count": 1,
-                        }
-                    if cmd == "tattoo_remove":
-                        return {
-                            "ok": True,
-                            "cmd": "tattoo_remove",
-                            "removed_slot": payload["slot"],
-                            "count": 0,
-                        }
-                    if cmd == "tattoo_clear":
-                        return {"ok": True, "cmd": "tattoo_clear", "cleared": 1}
-                    raise AssertionError(f"Unexpected cmd: {cmd}")
-
-                mock_ipc.send_command.side_effect = fake_send
-
-                # tattoos unlock on while game active -> updates config.json AND sends tattoo_unlock
-                stdout_unlock_on = io.StringIO()
-                with patch("sys.stdout", stdout_unlock_on):
-                    rc_on = nba2k17_mod.main(
-                        ["tattoos", "unlock", "on", "--ipc-dir", str(ipc_dir)]
-                    )
-                self.assertEqual(rc_on, 0)
-                self.assertTrue(real_client.load_config()["unlock_tattoos_menu"])
-                mock_ipc.send_command.assert_called_once_with("tattoo_unlock", {"enable": True})
-
-                # tattoos slots
-                mock_ipc.send_command.reset_mock()
-                stdout_slots = io.StringIO()
-                with patch("sys.stdout", stdout_slots):
-                    rc_slots = nba2k17_mod.main(["tattoos", "slots", "--ipc-dir", str(ipc_dir)])
-                self.assertEqual(rc_slots, 0)
-                mock_ipc.send_command.assert_called_once_with("tattoo_slots")
-                self.assertIn("chest(2)", stdout_slots.getvalue())
-                self.assertIn("Occupied slots: 1/100", stdout_slots.getvalue())
-
-                # tattoos inject by name + zone alias + optional transforms
-                mock_ipc.send_command.reset_mock()
-                stdout_inject = io.StringIO()
-                with patch("sys.stdout", stdout_inject):
-                    rc_inject = nba2k17_mod.main(
-                        [
-                            "tattoos",
-                            "inject",
-                            "--id",
-                            "dragon_01_color",
-                            "--zone",
-                            "left_arm",
-                            "--x",
-                            "0.1",
-                            "--y",
-                            "-0.2",
-                            "--scale",
-                            "0.35",
-                            "--rotation",
-                            "15.0",
-                            "--slot",
-                            "0",
-                            "--ipc-dir",
-                            str(ipc_dir),
-                        ]
-                    )
-                self.assertEqual(rc_inject, 0)
-                mock_ipc.send_command.assert_called_once_with(
-                    "tattoo_inject",
-                    {
-                        "zone": 0,
-                        "tattoo_id": 42,
-                        "slot": 0,
-                        "x": 0.1,
-                        "y": -0.2,
-                        "scale": 0.35,
-                        "rotation": 15.0,
-                    },
-                )
-
-                # tattoos inject by numeric zone & raw ID without optional args
-                mock_ipc.send_command.reset_mock()
-                stdout_inject_min = io.StringIO()
-                with patch("sys.stdout", stdout_inject_min):
-                    rc_inject_min = nba2k17_mod.main(
-                        [
-                            "tattoos",
-                            "inject",
-                            "--id",
-                            "500",
-                            "--zone",
-                            "6",
-                            "--ipc-dir",
-                            str(ipc_dir),
-                        ]
-                    )
-                self.assertEqual(rc_inject_min, 0)
-                mock_ipc.send_command.assert_called_once_with(
-                    "tattoo_inject",
-                    {"zone": 6, "tattoo_id": 500},
-                )
-
-                # Invalid inject args fail locally without IPC
-                mock_ipc.send_command.reset_mock()
-                stderr_bad_inj = io.StringIO()
-                with patch("sys.stderr", stderr_bad_inj):
-                    rc_bad_zone = nba2k17_mod.main(
-                        ["tattoos", "inject", "--id", "42", "--zone", "9", "--ipc-dir", str(ipc_dir)]
-                    )
-                    rc_bad_id = nba2k17_mod.main(
-                        ["tattoos", "inject", "--id", "0", "--zone", "chest", "--ipc-dir", str(ipc_dir)]
-                    )
-                    rc_bad_slot = nba2k17_mod.main(
-                        [
-                            "tattoos",
-                            "inject",
-                            "--id",
-                            "42",
-                            "--zone",
-                            "chest",
-                            "--slot",
-                            "100",
-                            "--ipc-dir",
-                            str(ipc_dir),
-                        ]
-                    )
-                self.assertEqual(rc_bad_zone, 1)
-                self.assertEqual(rc_bad_id, 1)
-                self.assertEqual(rc_bad_slot, 1)
-                mock_ipc.send_command.assert_not_called()
-
-                # tattoos remove <slot>
-                mock_ipc.send_command.reset_mock()
-                stdout_remove = io.StringIO()
-                with patch("sys.stdout", stdout_remove):
-                    rc_rem = nba2k17_mod.main(["tattoos", "remove", "0", "--ipc-dir", str(ipc_dir)])
-                self.assertEqual(rc_rem, 0)
-                mock_ipc.send_command.assert_called_once_with("tattoo_remove", {"slot": 0})
-
-                # Invalid remove slot fails locally without IPC
-                mock_ipc.send_command.reset_mock()
-                stderr_bad_rem = io.StringIO()
-                with patch("sys.stderr", stderr_bad_rem):
-                    rc_bad_rem = nba2k17_mod.main(
-                        ["tattoos", "remove", "100", "--ipc-dir", str(ipc_dir)]
-                    )
-                self.assertEqual(rc_bad_rem, 1)
-                mock_ipc.send_command.assert_not_called()
-
-                # tattoos clear
-                mock_ipc.send_command.reset_mock()
-                stdout_clear = io.StringIO()
-                with patch("sys.stdout", stdout_clear):
-                    rc_clr = nba2k17_mod.main(["tattoos", "clear", "--ipc-dir", str(ipc_dir)])
-                self.assertEqual(rc_clr, 0)
-                mock_ipc.send_command.assert_called_once_with("tattoo_clear")
-
-    def test_cli_catalog_refresh_invokes_all_three_catalog_commands(self):
+    def test_cli_catalog_refresh_invokes_both_catalog_commands(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             ipc_dir = Path(tmpdir) / "mod_ipc"
             ipc_dir.mkdir(parents=True, exist_ok=True)
@@ -1175,12 +831,11 @@ class TestCatalogAndCli(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertEqual(
                     [call.args[0] for call in mock_ipc.send_command.call_args_list],
-                    ["catalog_refresh", "shoe_catalog_refresh", "tattoo_catalog_refresh"],
+                    ["catalog_refresh", "shoe_catalog_refresh"],
                 )
                 out = stdout_ok.getvalue()
                 self.assertIn("catalog_refresh", out)
                 self.assertIn("shoe_catalog_refresh", out)
-                self.assertIn("tattoo_catalog_refresh", out)
 
                 mock_ipc.send_command.reset_mock()
                 mock_ipc.send_command.side_effect = lambda cmd, payload=None: (
@@ -1291,10 +946,9 @@ class TestCatalogAndCli(unittest.TestCase):
             self.assertEqual(kwargs["ipc_dir"], ipc_dir)
             self.assertFalse(kwargs["open_browser"])
 
-    def test_offline_static_option_labels_and_tattoo_formatting(self):
+    def test_offline_static_option_labels(self):
         from mod_cli.catalog import (
             extract_static_option_labels,
-            format_tattoo_display_name,
             load_slot_option_labels,
         )
 
@@ -1346,11 +1000,6 @@ class TestCatalogAndCli(unittest.TestCase):
                 game_dir=ipc_dir,
             )
             self.assertEqual(empty_merged, {})
-
-        self.assertEqual(
-            format_tattoo_display_name("pcreate/tattattoo_dragon_01_color.iff"),
-            "Dragon 01 Color",
-        )
 
 
 if __name__ == "__main__":

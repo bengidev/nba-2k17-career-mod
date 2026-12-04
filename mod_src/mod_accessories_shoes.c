@@ -3,7 +3,6 @@
 #include "mem_patch.h"
 #include "mod_animations.h"
 #include "mod_ipc.h"
-#include "mod_tattoos.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -992,8 +991,6 @@ static bool is_myplayer_source(const void *src_player, const void *ud_player, co
 }
 
 static void *hook_create_mode_player(void *src_player, int mode, void *arg3) {
-    tattoo_ensure_live_render_targets();
-
     void *dst = g_orig_create_mode_player ? g_orig_create_mode_player(src_player, mode, arg3) : NULL;
     if (!dst) {
         return NULL;
@@ -1015,8 +1012,6 @@ static void *hook_create_mode_player(void *src_player, int mode, void *arg3) {
 }
 
 static void hook_apply_mode_clothes_shoes(void *src_player, void *dst_player, int mode) {
-    tattoo_ensure_live_render_targets();
-
     if (g_orig_apply_mode_clothes_shoes) {
         g_orig_apply_mode_clothes_shoes(src_player, dst_player, mode);
     }
@@ -1060,7 +1055,6 @@ static void hook_apply_mode_clothes_shoes(void *src_player, void *dst_player, in
 }
 
 static void __cdecl hook_enter_mycourt_appearance(void *player, int flag) {
-    tattoo_ensure_live_render_targets();
     void *ud_player = game_api_get_myplayer_userdata();
     game_api_ensure_userdata_ext_ptrs(ud_player);
     if (ud_player) {
@@ -1071,7 +1065,6 @@ static void __cdecl hook_enter_mycourt_appearance(void *player, int flag) {
         }
     }
     anim_sync_userdata_to_player(player);
-    tattoo_sync_on_mycourt_entry();
 
     typedef void (*UpdatePlayerGeomFn)(void *player, int flag);
     UpdatePlayerGeomFn orig_fn = (UpdatePlayerGeomFn)(void *)game_va(VA_UPDATE_PLAYER_GEOM);

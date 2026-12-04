@@ -2,11 +2,9 @@
 #include "game_api.h"
 #include "mod_accessories_shoes.h"
 #include "mod_animations.h"
-#include "mod_tattoos.h"
 
 #include <ctype.h>
 #include <errno.h>
-#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -248,26 +246,6 @@ static bool json_get_uint32(const char *json, const char *key, uint32_t *out) {
     return true;
 }
 
-static bool json_get_float(const char *json, const char *key, float *out_val) {
-    const char *v = find_json_key_value(json, key);
-    if (!v || (*v != '-' && *v != '+' && *v != '.' && !isdigit((unsigned char)*v))) {
-        return false;
-    }
-    errno = 0;
-    char *endptr = NULL;
-    float val = strtof(v, &endptr);
-    if (endptr == v || !is_json_delim(*endptr) || !isfinite(val)) {
-        return false;
-    }
-    if (errno == ERANGE && (val == HUGE_VALF || val == -HUGE_VALF)) {
-        return false;
-    }
-    if (out_val) {
-        *out_val = val;
-    }
-    return true;
-}
-
 void mod_ipc_init(const char *game_dir) {
     ensure_log_lock();
     snprintf(g_ipc_dir, sizeof(g_ipc_dir), "%s\\mod_ipc", game_dir);
@@ -311,7 +289,6 @@ void mod_ipc_log(const char *fmt, ...) {
 void mod_ipc_load_or_create_config(ModConfig *out_cfg) {
     out_cfg->bypass_accessory_restrictions = true;
     out_cfg->bypass_shoe_restrictions = true;
-    out_cfg->unlock_tattoos_menu = true;
     out_cfg->unlock_career_menus = true;
     out_cfg->unlock_animations = true;
 
@@ -321,7 +298,6 @@ void mod_ipc_load_or_create_config(ModConfig *out_cfg) {
             "{\n"
             "  \"bypass_accessory_restrictions\": true,\n"
             "  \"bypass_shoe_restrictions\": true,\n"
-            "  \"unlock_tattoos_menu\": true,\n"
             "  \"unlock_career_menus\": true,\n"
             "  \"unlock_animations\": true\n"
             "}\n";
@@ -340,10 +316,6 @@ void mod_ipc_load_or_create_config(ModConfig *out_cfg) {
                         &out_cfg->bypass_accessory_restrictions);
     (void)json_get_bool(data, "bypass_shoe_restrictions",
                         &out_cfg->bypass_shoe_restrictions);
-    (void)json_get_bool(data, "unlock_tattoos",
-                        &out_cfg->unlock_tattoos_menu);
-    (void)json_get_bool(data, "unlock_tattoos_menu",
-                        &out_cfg->unlock_tattoos_menu);
     (void)json_get_bool(data, "unlock_career_menus",
                         &out_cfg->unlock_career_menus);
     (void)json_get_bool(data, "unlock_animations",
@@ -365,7 +337,6 @@ void mod_ipc_write_status(bool active, const ModConfig *cfg) {
              "  \"player_count\": %d,\n"
              "  \"bypass_accessory_restrictions\": %s,\n"
              "  \"bypass_shoe_restrictions\": %s,\n"
-             "  \"unlock_tattoos_menu\": %s,\n"
              "  \"unlock_career_menus\": %s,\n"
              "  \"unlock_animations\": %s\n"
              "}\n",
@@ -376,7 +347,6 @@ void mod_ipc_write_status(bool active, const ModConfig *cfg) {
              player_count,
              cfg->bypass_accessory_restrictions ? "true" : "false",
              cfg->bypass_shoe_restrictions ? "true" : "false",
-             cfg->unlock_tattoos_menu ? "true" : "false",
              cfg->unlock_career_menus ? "true" : "false",
              cfg->unlock_animations ? "true" : "false");
     if (!write_file_atomic(g_status_tmp_path, g_status_path, buf)) {
@@ -403,13 +373,11 @@ static bool write_config_file(const ModConfig *cfg) {
              "{\n"
              "  \"bypass_accessory_restrictions\": %s,\n"
              "  \"bypass_shoe_restrictions\": %s,\n"
-             "  \"unlock_tattoos_menu\": %s,\n"
              "  \"unlock_career_menus\": %s,\n"
              "  \"unlock_animations\": %s\n"
              "}\n",
              cfg->bypass_accessory_restrictions ? "true" : "false",
              cfg->bypass_shoe_restrictions ? "true" : "false",
-             cfg->unlock_tattoos_menu ? "true" : "false",
              cfg->unlock_career_menus ? "true" : "false",
              cfg->unlock_animations ? "true" : "false");
     char tmp_cfg[IPC_PATH_MAX + 16];
@@ -436,9 +404,6 @@ void mod_ipc_run_pending_main_actions(void) {
     if (mask & MAIN_ACTION_REFRESH_GEAR) {
         acc_shoes_refresh_on_main_thread();
     }
-    if (mask & MAIN_ACTION_REFRESH_TATTOOS) {
-        tattoo_refresh_on_main_thread();
-    }
     if (mask & MAIN_ACTION_REFRESH_ANIMS) {
         anim_refresh_on_main_thread();
     }
@@ -447,7 +412,6 @@ void mod_ipc_run_pending_main_actions(void) {
 typedef enum {
     UNLOCK_TARGET_ACC = 0,
     UNLOCK_TARGET_SHOE,
-    UNLOCK_TARGET_TATTOOS,
     UNLOCK_TARGET_CAREER_MENUS,
     UNLOCK_TARGET_ANIMATIONS,
 } UnlockTarget;
@@ -476,9 +440,6 @@ static void handle_unlock_toggle(char *resp, size_t resp_sz,
         break;
     case UNLOCK_TARGET_SHOE:
         cfg.bypass_shoe_restrictions = enable;
-        break;
-    case UNLOCK_TARGET_TATTOOS:
-        cfg.unlock_tattoos_menu = enable;
         break;
     case UNLOCK_TARGET_CAREER_MENUS:
         cfg.unlock_career_menus = enable;
@@ -525,31 +486,6 @@ void mod_ipc_poll_once(void) {
     bool has_custom_id_key = (find_json_key_value(cmd_json, "custom_id") != NULL);
     bool has_custom_id = json_get_uint32(cmd_json, "custom_id", &custom_id);
     bool has_enable = json_get_bool(cmd_json, "enable", &enable);
-    int zone = -1;
-    bool has_zone_key = (find_json_key_value(cmd_json, "zone") != NULL);
-    bool has_zone = json_get_int(cmd_json, "zone", &zone);
-    int tattoo_id = -1;
-    bool has_tid_key = (find_json_key_value(cmd_json, "tattoo_id") != NULL);
-    bool has_tid = json_get_int(cmd_json, "tattoo_id", &tattoo_id);
-    if (!has_tid_key) {
-        has_tid_key = (find_json_key_value(cmd_json, "style_id") != NULL);
-        has_tid = json_get_int(cmd_json, "style_id", &tattoo_id);
-    }
-    int slot_idx = -1;
-    bool has_slot_key = (find_json_key_value(cmd_json, "slot") != NULL);
-    bool has_slot_idx = json_get_int(cmd_json, "slot", &slot_idx);
-    float tx = 0.0f;
-    bool has_x_key = (find_json_key_value(cmd_json, "x") != NULL);
-    bool has_x = json_get_float(cmd_json, "x", &tx);
-    float ty = 0.0f;
-    bool has_y_key = (find_json_key_value(cmd_json, "y") != NULL);
-    bool has_y = json_get_float(cmd_json, "y", &ty);
-    float tscale = 0.25f;
-    bool has_scale_key = (find_json_key_value(cmd_json, "scale") != NULL);
-    bool has_scale = json_get_float(cmd_json, "scale", &tscale);
-    float trot = 0.0f;
-    bool has_rot_key = (find_json_key_value(cmd_json, "rotation") != NULL);
-    bool has_rot = json_get_float(cmd_json, "rotation", &trot);
     free(cmd_json);
 
     /* Consume command.json before writing response */
@@ -688,68 +624,6 @@ void mod_ipc_poll_once(void) {
                          esc_req_id, esc_cmd);
             }
         }
-    } else if (has_cmd && strcmp(cmd, "tattoo_unlock") == 0) {
-        handle_unlock_toggle(resp, sizeof(resp), esc_req_id, esc_cmd,
-                             has_enable, enable, tattoo_set_unlock, UNLOCK_TARGET_TATTOOS);
-    } else if (has_cmd && strcmp(cmd, "tattoo_slots") == 0) {
-        char sub_resp[31744];
-        tattoo_handle_slots(sub_resp, sizeof(sub_resp));
-        wrap_sub_response(resp, sizeof(resp), esc_req_id, esc_cmd, sub_resp);
-    } else if (has_cmd && strcmp(cmd, "tattoo_inject") == 0) {
-        if (!has_zone_key || !has_tid_key) {
-            snprintf(resp, sizeof(resp),
-                     "{\"ok\":false,\"req_id\":\"%s\",\"error\":\"missing_arguments\",\"cmd\":\"%s\"}\n",
-                     esc_req_id, esc_cmd);
-        } else if (!has_zone || !has_tid ||
-                   (has_slot_key && !has_slot_idx) ||
-                   (has_x_key && !has_x) ||
-                   (has_y_key && !has_y) ||
-                   (has_scale_key && !has_scale) ||
-                   (has_rot_key && !has_rot)) {
-            snprintf(resp, sizeof(resp),
-                     "{\"ok\":false,\"req_id\":\"%s\",\"error\":\"invalid_value\",\"cmd\":\"%s\"}\n",
-                     esc_req_id, esc_cmd);
-        } else {
-            char sub_resp[31744];
-            tattoo_handle_inject(zone, tattoo_id,
-                                 has_slot_idx, slot_idx,
-                                 has_x, tx,
-                                 has_y, ty,
-                                 has_scale, tscale,
-                                 has_rot, trot,
-                                 sub_resp, sizeof(sub_resp));
-            wrap_sub_response(resp, sizeof(resp), esc_req_id, esc_cmd, sub_resp);
-        }
-    } else if (has_cmd && strcmp(cmd, "tattoo_remove") == 0) {
-        if (!has_slot_key) {
-            snprintf(resp, sizeof(resp),
-                     "{\"ok\":false,\"req_id\":\"%s\",\"error\":\"missing_arguments\",\"cmd\":\"%s\"}\n",
-                     esc_req_id, esc_cmd);
-        } else if (!has_slot_idx) {
-            snprintf(resp, sizeof(resp),
-                     "{\"ok\":false,\"req_id\":\"%s\",\"error\":\"invalid_value\",\"cmd\":\"%s\"}\n",
-                     esc_req_id, esc_cmd);
-        } else {
-            char sub_resp[31744];
-            tattoo_handle_remove(slot_idx, sub_resp, sizeof(sub_resp));
-            wrap_sub_response(resp, sizeof(resp), esc_req_id, esc_cmd, sub_resp);
-        }
-    } else if (has_cmd && strcmp(cmd, "tattoo_clear") == 0) {
-        char sub_resp[31744];
-        tattoo_handle_clear(sub_resp, sizeof(sub_resp));
-        wrap_sub_response(resp, sizeof(resp), esc_req_id, esc_cmd, sub_resp);
-    } else if (has_cmd && strcmp(cmd, "tattoo_catalog_refresh") == 0) {
-        char catalog_path[IPC_PATH_MAX] = {0};
-        snprintf(catalog_path, sizeof(catalog_path), "%s\\tattoo_catalog_cache.json", g_ipc_dir);
-        if (tattoo_dump_catalog(catalog_path)) {
-            snprintf(resp, sizeof(resp),
-                     "{\"ok\":true,\"req_id\":\"%s\",\"cmd\":\"%s\"}\n",
-                     esc_req_id, esc_cmd);
-        } else {
-            snprintf(resp, sizeof(resp),
-                     "{\"ok\":false,\"req_id\":\"%s\",\"error\":\"catalog_write_failed\",\"cmd\":\"%s\"}\n",
-                     esc_req_id, esc_cmd);
-        }
     } else {
         snprintf(resp, sizeof(resp),
                  "{\"ok\":false,\"req_id\":\"%s\",\"error\":\"unknown_command\",\"cmd\":\"%s\"}\n",
@@ -767,14 +641,11 @@ void mod_ipc_dump_all_catalogs(void) {
     }
     char anim_path[IPC_PATH_MAX] = {0};
     char shoe_path[IPC_PATH_MAX] = {0};
-    char tattoo_path[IPC_PATH_MAX] = {0};
     snprintf(anim_path, sizeof(anim_path), "%s\\catalog_cache.json", g_ipc_dir);
     snprintf(shoe_path, sizeof(shoe_path), "%s\\shoe_catalog_cache.json", g_ipc_dir);
-    snprintf(tattoo_path, sizeof(tattoo_path), "%s\\tattoo_catalog_cache.json", g_ipc_dir);
 
     bool anim_ok = anim_dump_catalog(anim_path);
     bool shoe_ok = acc_shoes_dump_catalog(shoe_path);
-    bool tattoo_ok = tattoo_dump_catalog(tattoo_path);
-    mod_ipc_log("[mod_ipc] Auto-dumped catalogs: anim=%d shoe=%d tattoo=%d",
-                anim_ok ? 1 : 0, shoe_ok ? 1 : 0, tattoo_ok ? 1 : 0);
+    mod_ipc_log("[mod_ipc] Auto-dumped catalogs: anim=%d shoe=%d",
+                anim_ok ? 1 : 0, shoe_ok ? 1 : 0);
 }

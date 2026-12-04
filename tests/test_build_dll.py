@@ -70,12 +70,16 @@ class TestBuildDll(unittest.TestCase):
             self.assertIn("DirectInput8Create", exported_names, "Missing DirectInput8Create export")
             for marker in (b"IsAnimationOwned", b"rhythm_dribble", b"unlock_animations"):
                 self.assertIn(marker, data, f"Missing {marker!r} in compiled dinput8.dll")
+            for forbidden in (b"TattooMenuGate", b"EditMpTattooInit", b"EditMpUnloadPlayercreate", b"unlock_tattoos_menu"):
+                self.assertNotIn(forbidden, data, f"Unexpected {forbidden!r} in compiled dinput8.dll")
 
             live_dll = repo_root / "NBA 2K17" / "dinput8.dll"
             if live_dll.exists():
                 live_data = live_dll.read_bytes()
                 for marker in (b"IsAnimationOwned", b"rhythm_dribble", b"unlock_animations"):
                     self.assertIn(marker, live_data, f"Live {live_dll} is stale: missing {marker!r}")
+                for forbidden in (b"TattooMenuGate", b"EditMpTattooInit", b"EditMpUnloadPlayercreate", b"unlock_tattoos_menu"):
+                    self.assertNotIn(forbidden, live_data, f"Live {live_dll} still contains {forbidden!r}")
 
     def test_nba2k17_exe_bak_playerdata_name_offsets(self) -> None:
         repo_root = Path(__file__).resolve().parent.parent

@@ -3,6 +3,7 @@
 #include "mod_accessories_shoes.h"
 #include "mod_animations.h"
 #include "mod_ipc.h"
+#include "mod_tattoos.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -45,6 +46,7 @@ static BOOL WINAPI hook_PeekMessageA(
     static volatile LONG s_in_dispatch = 0;
     if (InterlockedCompareExchange(&s_in_dispatch, 1, 0) == 0) {
         if (InterlockedCompareExchange(&g_stop_worker, 0, 0) == 0 && game_api_is_main_thread()) {
+            tattoo_ensure_live_render_targets();
             mod_ipc_run_pending_main_actions();
         }
         InterlockedExchange(&s_in_dispatch, 0);
@@ -146,8 +148,11 @@ static bool verify_nba2k17_target(char *out_game_dir, size_t out_sz) {
 static void apply_startup_patches(const ModConfig *cfg) {
     acc_shoes_apply_startup_patches(cfg->bypass_accessory_restrictions,
                                     cfg->bypass_shoe_restrictions);
+    acc_shoes_apply_offline_save_patch();
+    tattoo_apply_startup_patches(cfg->unlock_tattoos_menu);
     career_menus_apply_startup_patch(cfg->unlock_career_menus);
     anim_apply_startup_patch(cfg->unlock_animations);
+    tattoo_install_hooks();
     acc_shoes_install_mycourt_hook();
 
     HMODULE user32 = GetModuleHandleA("USER32.dll");
@@ -161,9 +166,10 @@ static void apply_startup_patches(const ModConfig *cfg) {
                   (void **)&g_orig_PeekMessageA,
                   "IAT_PeekMessageA");
 
-    mod_ipc_log("[startup] Config loaded: accessory=%d shoe=%d career_menus=%d animations=%d",
+    mod_ipc_log("[startup] Config loaded: accessory=%d shoe=%d tattoos=%d career_menus=%d animations=%d",
                 cfg->bypass_accessory_restrictions ? 1 : 0,
                 cfg->bypass_shoe_restrictions ? 1 : 0,
+                cfg->unlock_tattoos_menu ? 1 : 0,
                 cfg->unlock_career_menus ? 1 : 0,
                 cfg->unlock_animations ? 1 : 0);
 }

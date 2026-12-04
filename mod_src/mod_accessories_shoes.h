@@ -26,6 +26,11 @@ typedef struct {
 void acc_shoes_apply_startup_patches(bool unlock_acc, bool unlock_shoes);
 
 /*
+ * Apply always-on offline MyPLAYER save patch (skip online texture upload popup at 0x140798301).
+ */
+void acc_shoes_apply_offline_save_patch(void);
+
+/*
  * Install MyCOURT accessory persistence / appearance refresh detour hook.
  */
 void acc_shoes_install_mycourt_hook(void);

@@ -12,6 +12,7 @@ import uuid
 DEFAULT_CONFIG: dict[str, bool] = {
     "bypass_accessory_restrictions": True,
     "bypass_shoe_restrictions": True,
+    "unlock_tattoos_menu": True,
     "unlock_career_menus": True,
     "unlock_animations": True,
 }

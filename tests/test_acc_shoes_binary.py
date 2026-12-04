@@ -185,6 +185,7 @@ class TestAccShoesBinary(unittest.TestCase):
             ("VA_SYNC_ALL_COURT_ACC_MYCOURT_JE", 0x140B163A6, "kSyncAllCourtAccMyCourtOrig", "0f 84 88 00 00 00"),
             ("VA_HIDE_ACC_NO_UNIFORM_JNE", 0x140A9F6E5, "kHideAccNoUniformOrig", "75 78"),
             ("VA_SKIN_DEPTH_BIAS_JNE", 0x140AB5C56, "kSkinDepthBiasOrig", "75 09"),
+            ("VA_MYPLAYER_SAVE_TEX_UPLOAD_CALL", 0x140798301, "kMyPlayerSaveTexUploadOrig", "e8 8a 01 00 00"),
             ("VA_ENTER_MYCOURT_CALL_5818B0", 0x140BC625A, "kEnterMyCourtCallOrig", "e8 51 b6 9b ff"),
             ("VA_CREATE_MODE_PLAYER", 0x1407054B0, "kCreateModePlayerPrologue", "48 89 4c 24 08 53 57"),
             ("VA_APPLY_MODE_CLOTHES_SHOES", 0x140712080, "kApplyModeClothesPrologue", "40 53 41 57 48 83 ec 38"),
@@ -232,6 +233,22 @@ class TestAccShoesBinary(unittest.TestCase):
             b"\x90\x90",
         )
         self.assertIn('"SkinDepthBias"', src)
+        m_save_upload_patched = re.search(
+            r"kMyPlayerSaveTexUploadPatched\[\d+\]\s*=\s*\{([^}]+)\}", src
+        )
+        self.assertIsNotNone(m_save_upload_patched, "Missing kMyPlayerSaveTexUploadPatched")
+        self.assertEqual(
+            bytes(int(x.strip(), 16) for x in m_save_upload_patched.group(1).split(",")),
+            b"\xb8\x01\x00\x00\x00",
+        )
+        self.assertIn('"MyPlayerSaveTexUpload"', src)
+        proxy_src = (ROOT / "mod_src" / "dinput8_proxy.c").read_text(encoding="utf-8")
+        m_startup = re.search(
+            r"static\s+void\s+apply_startup_patches\s*\([^)]*\)\s*\{([^}]+)\}",
+            proxy_src,
+        )
+        self.assertIsNotNone(m_startup, "Missing apply_startup_patches in dinput8_proxy.c")
+        self.assertIn("acc_shoes_apply_offline_save_patch();", m_startup.group(1))
         self.assertRegex(
             src,
             r"typedef\s+void\s*\(\*UpdateHeadbandFn\)\s*\(\s*void\s*\*loader\s*,\s*void\s*\*model\s*,\s*void\s*\*arg3\s*\)",

@@ -9,9 +9,10 @@ Offline MyCAREER customization suite for **NBA 2K17 (PC / CrossOver / Wine)** co
 - **Runtime Unlocks:**
   - `IsAnimationOwned` (`0x140bf69a0`): unlocks all animations in `MyPLAYER INVENTORY` & Store.
   - `ValidateClothes` (`0x1407a0510`): bypasses accessory & shoe restrictions.
+  - `TattooMenuGate` (`0x140d273bc`) + 1,163 owned tattoo entries spoofed.
   - `NavMenuOfflineGate` (`0x1407a9528`): unlocks offline `MyPLAYER INVENTORY` & `MyPLAYER STORE` menus.
 - **Full MyCAREER Sync:** Writes animations to `PLAYERDATA` (`GetMyCareerPlayer()` + `UserData + 0x118`) and `CareerData` (`0x6a7f0..0x6a8fc`) so edits persist across MyCOURT, Inventory, and games.
-- **95 Localized Slots:** 44 animations (including all 10 `NBA DRIBBLE MOVES` slots), 19 accessories, 32 colors, and 182+ retail shoes.
+- **95 Localized Slots:** 44 animations (including all 10 `NBA DRIBBLE MOVES` slots), 19 accessories, 32 colors, 182+ retail shoes, and 1,163 tattoos.
 - **10 Built-in NBA Superstar Packs:** Michael Jordan, Kobe Bryant, Stephen Curry, LeBron James, Kevin Durant, Kyrie Irving, Russell Westbrook, James Harden, Dwyane Wade, and Shaquille O'Neal.
 
 ## Requirements

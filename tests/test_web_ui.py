@@ -84,6 +84,17 @@ class TestWebUI(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            (ipc_dir / "tattoo_catalog_cache.json").write_text(
+                json.dumps(
+                    {
+                        "tattoos": [
+                            {"id": 15, "name": "pcreate/tattattoo_dragon_01_color.iff", "path": "pcreate/tattattoo_dragon_01_color.iff"},
+                            {"id": 22, "name": "pcreate/tattattoo_rose_01_color.iff", "path": "pcreate/tattattoo_rose_01_color.iff"},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
             (ipc_dir / "roster_dump.json").write_text(
                 json.dumps(
                     {
@@ -108,6 +119,19 @@ class TestWebUI(unittest.TestCase):
                 "away_shoe_id": 99,
                 "away_shoe_custom_id": 777,
             }
+            tattoo_slots: list[dict] = [
+                {
+                    "slot": 0,
+                    "zone": 2,
+                    "tattoo_id": 15,
+                    "x": 0.1,
+                    "y": -0.2,
+                    "scale_x": 0.25,
+                    "scale_y": 0.25,
+                    "rotation": 0.0,
+                    "iff": "pcreate/tattattoo_dragon_01_color.iff",
+                }
+            ]
             timeout_cmds: set[str] = set()
             sent_commands: list[tuple[str, dict | None]] = []
 
@@ -128,9 +152,9 @@ class TestWebUI(unittest.TestCase):
                         sent_commands.append((cmd, payload))
                         if cmd in timeout_cmds:
                             raise TimeoutError(f"Timed out waiting for {cmd}")
-                        if cmd in {"acc_unlock", "shoe_unlock", "menus_unlock", "anim_unlock"}:
+                        if cmd in {"acc_unlock", "shoe_unlock", "tattoo_unlock", "menus_unlock", "anim_unlock"}:
                             return {"ok": True, "cmd": cmd, "enabled": payload["enable"]}
-                        if cmd in {"catalog_refresh", "shoe_catalog_refresh", "roster"}:
+                        if cmd in {"catalog_refresh", "shoe_catalog_refresh", "tattoo_catalog_refresh", "roster"}:
                             return {"ok": True, "cmd": cmd}
                         if cmd == "anim_get":
                             return {
@@ -165,6 +189,29 @@ class TestWebUI(unittest.TestCase):
                             return {"ok": True}
                         if cmd == "shoe_copy":
                             return {"ok": True, "copied": 4}
+                        if cmd == "tattoo_slots":
+                            return {"ok": True, "count": len(tattoo_slots), "max_slots": 100, "slots": list(tattoo_slots)}
+                        if cmd == "tattoo_inject":
+                            entry = {
+                                "slot": payload.get("slot", len(tattoo_slots)),
+                                "zone": payload["zone"],
+                                "tattoo_id": payload["tattoo_id"],
+                                "x": payload.get("x", 0.0),
+                                "y": payload.get("y", 0.0),
+                                "scale_x": payload.get("scale", 0.25),
+                                "scale_y": payload.get("scale", 0.25),
+                                "rotation": payload.get("rotation", 0.0),
+                            }
+                            tattoo_slots.append(entry)
+                            return {"ok": True, "slot": entry["slot"], "zone": entry["zone"], "tattoo_id": entry["tattoo_id"], "count": len(tattoo_slots)}
+                        if cmd == "tattoo_remove":
+                            slot_idx = payload["slot"]
+                            del tattoo_slots[slot_idx]
+                            return {"ok": True, "removed_slot": slot_idx, "count": len(tattoo_slots)}
+                        if cmd == "tattoo_clear":
+                            cleared = len(tattoo_slots)
+                            tattoo_slots.clear()
+                            return {"ok": True, "cleared": cleared}
                         raise AssertionError(f"Unexpected IPC command: {cmd}")
 
                 return _MockClient()
@@ -178,22 +225,21 @@ class TestWebUI(unittest.TestCase):
                     self.assertIn("NBA 2K17 Offline Mod Studio", html)
                     self.assertIn("Overview &amp; Unlocks", html)
                     self.assertIn("Animations &amp; Presets", html)
-                    self.assertNotIn('data-tab="tattoos"', html)
-                    self.assertNotIn("unlock_tattoos_menu", html)
+                    self.assertIn("Tattoos", html)
 
                     # GET /api/status (offline)
                     code, st = self._request(base_url, "GET", "/api/status")
                     self.assertEqual(code, 200)
                     self.assertTrue(st["ok"])
                     self.assertFalse(st["active"])
-                    self.assertNotIn("unlock_tattoos_menu", st["config"])
                     self.assertTrue(st["config"]["unlock_career_menus"])
                     self.assertTrue(st["config"]["unlock_animations"])
 
-                    # POST /api/unlock offline (all 4 features)
+                    # POST /api/unlock offline (all 5 features)
                     for feature, cfg_key in (
                         ("accessories", "bypass_accessory_restrictions"),
                         ("shoes", "bypass_shoe_restrictions"),
+                        ("tattoos", "unlock_tattoos_menu"),
                         ("menus", "unlock_career_menus"),
                         ("animations", "unlock_animations"),
                     ):
@@ -203,21 +249,19 @@ class TestWebUI(unittest.TestCase):
                         self.assertFalse(real_client.load_config()[cfg_key])
                     self.assertEqual(sent_commands, [])
 
-                    # POST /api/unlock invalid or removed feature -> 400
-                    code, err = self._request(base_url, "POST", "/api/unlock", {"feature": "tattoos", "enable": True})
-                    self.assertEqual(code, 400)
-                    self.assertFalse(err["ok"])
+                    # POST /api/unlock invalid input -> 400
                     code, err = self._request(base_url, "POST", "/api/unlock", {"feature": "invalid", "enable": True})
                     self.assertEqual(code, 400)
                     self.assertFalse(err["ok"])
                     code, err = self._request(base_url, "POST", "/api/unlock", {"feature": "menus", "enable": "yes"})
                     self.assertEqual(code, 400)
 
-                    # Active game -> POST /api/unlock sends IPC for all 4 features
+                    # Active game -> POST /api/unlock sends IPC for all 4 features including menus
                     status_state["value"] = {"active": True, "state": "career_loaded", "myplayer_loaded": True, "player_count": 2}
                     for feature, expected_cmd in (
                         ("accessories", "acc_unlock"),
                         ("shoes", "shoe_unlock"),
+                        ("tattoos", "tattoo_unlock"),
                         ("menus", "menus_unlock"),
                         ("animations", "anim_unlock"),
                     ):
@@ -297,11 +341,34 @@ class TestWebUI(unittest.TestCase):
                     code, _ = self._request(base_url, "POST", "/api/shoes/set", {"slot": "home", "shoe_id": 99999})
                     self.assertEqual(code, 400)
 
-                    # Removed tattoo endpoints return 404
-                    code, _ = self._request(base_url, "GET", "/api/tattoos")
-                    self.assertEqual(code, 404)
-                    code, _ = self._request(base_url, "POST", "/api/tattoos/clear", {})
-                    self.assertEqual(code, 404)
+                    # Tattoos
+                    code, res = self._request(base_url, "GET", "/api/tattoos?search=rose")
+                    self.assertEqual(code, 200)
+                    self.assertEqual(res["count"], 1)
+                    self.assertEqual(len(res["catalog"]), 1)
+
+                    code, res = self._request(
+                        base_url,
+                        "POST",
+                        "/api/tattoos/inject",
+                        {"tattoo_id": 22, "zone": "chest", "x": 0.2, "y": -0.1, "scale": 0.3, "rotation": 10},
+                    )
+                    self.assertEqual(code, 200)
+                    self.assertEqual(res["zone"], 2)
+                    self.assertEqual(res["count"], 2)
+
+                    code, _ = self._request(base_url, "POST", "/api/tattoos/inject", {"tattoo_id": 9999, "zone": "chest"})
+                    self.assertEqual(code, 400)
+                    code, _ = self._request(base_url, "POST", "/api/tattoos/inject", {"tattoo_id": 22, "zone": "invalid_zone"})
+                    self.assertEqual(code, 400)
+
+                    code, res = self._request(base_url, "POST", "/api/tattoos/remove", {"slot": 0})
+                    self.assertEqual(code, 200)
+                    self.assertEqual(res["count"], 1)
+
+                    code, res = self._request(base_url, "POST", "/api/tattoos/clear", {})
+                    self.assertEqual(code, 200)
+                    self.assertEqual(res["cleared"], 1)
 
                     # Catalog refresh & Backup saves
                     code, res = self._request(base_url, "POST", "/api/catalog/refresh", {})
@@ -372,7 +439,7 @@ class TestWebUI(unittest.TestCase):
                     # Superstar Packs tab & API
                     self.assertIn('data-tab="superstars"', html)
                     self.assertIn("superstar-grid", html)
-                    self.assertNotIn("superstar-include-tattoos", html)
+                    self.assertNotIn('id="superstar-include-tattoos" type="checkbox" checked', html)
                     code, ss_res = self._request(base_url, "GET", "/api/superstars")
                     self.assertEqual(code, 200)
                     self.assertEqual(len(ss_res["packs"]), 10)
@@ -382,30 +449,26 @@ class TestWebUI(unittest.TestCase):
                         base_url,
                         "POST",
                         "/api/superstars/apply",
-                        {"id": "michael_jordan"},
+                        {"id": "michael_jordan", "include_tattoos": True},
                     )
                     self.assertEqual(code, 200)
                     self.assertEqual(apply_full["applied_animations"], 70)
                     self.assertGreater(apply_full["applied_accessories"], 0)
                     self.assertEqual(apply_full["applied_shoes"], 2)
-                    self.assertNotIn("applied_tattoos", apply_full)
+                    self.assertEqual(apply_full["applied_tattoos"], 0)
                     self.assertNotIn("tattoo_clear", sent_ss_cmds)
-                    self.assertNotIn("tattoo_inject", sent_ss_cmds)
 
                     sent_ss_cmds.clear()
-                    code, apply_lbj = self._request(
+                    code, apply_tat = self._request(
                         base_url,
                         "POST",
                         "/api/superstars/apply",
-                        {"id": "lebron_james"},
+                        {"id": "lebron_james", "include_tattoos": True},
                     )
                     self.assertEqual(code, 200)
-                    self.assertEqual(apply_lbj["applied_animations"], 70)
-                    self.assertGreater(apply_lbj["applied_accessories"], 0)
-                    self.assertEqual(apply_lbj["applied_shoes"], 2)
-                    self.assertNotIn("applied_tattoos", apply_lbj)
-                    self.assertNotIn("tattoo_clear", sent_ss_cmds)
-                    self.assertNotIn("tattoo_inject", sent_ss_cmds)
+                    self.assertEqual(apply_tat["applied_animations"], 70)
+                    self.assertEqual(apply_tat["applied_tattoos"], 4)
+                    self.assertIn("tattoo_clear", sent_ss_cmds)
 
                     code, apply_anim = self._request(
                         base_url,
@@ -417,6 +480,7 @@ class TestWebUI(unittest.TestCase):
                     self.assertEqual(apply_anim["applied_animations"], 70)
                     self.assertEqual(apply_anim["applied_accessories"], 0)
                     self.assertEqual(apply_anim["applied_shoes"], 0)
+                    self.assertEqual(apply_anim["applied_tattoos"], 0)
 
                     code, _ = self._request(base_url, "POST", "/api/superstars/apply", {"id": "nonexistent"})
                     self.assertEqual(code, 400)

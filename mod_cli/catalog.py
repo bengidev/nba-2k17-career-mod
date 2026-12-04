@@ -1,10 +1,11 @@
-"""Catalog resolver for NBA 2K17 shoes, animations, and accessories."""
+"""Catalog resolver for NBA 2K17 shoes, animations, accessories, and tattoos."""
 
 from __future__ import annotations
 
 import io
 import json
 from pathlib import Path
+import re
 import struct
 from typing import Any
 import zipfile
@@ -285,8 +286,8 @@ MAX_SHOE_ID = 0x3FFF  # 16383, matching shoe_handle_set in mod_accessories_shoes
 
 
 def _extract_item_id(item: dict[str, Any]) -> int:
-    """Extract integer item ID from catalog entry (`id` or `shoe_id`)."""
-    for key in ("id", "shoe_id"):
+    """Extract integer item ID from catalog entry (`id`, `shoe_id`, or `tattoo_id`)."""
+    for key in ("id", "shoe_id", "tattoo_id"):
         if key in item and item[key] is not None and not isinstance(item[key], bool):
             return int(item[key])
     raise ValueError(f"Catalog item is missing an integer id: {item!r}")
@@ -351,6 +352,111 @@ def list_presets(presets_dir: Path | str = DEFAULT_PRESETS_DIR) -> list[str]:
     )
 
 
+_TATTOO_UTF16_RE = re.compile(
+    rb"p\x00c\x00r\x00e\x00a\x00t\x00e\x00/\x00t\x00a\x00t\x00t\x00a\x00t\x00t\x00o\x00o\x00_\x00(?:[\x20-\x7e]\x00){1,120}\.\x00i\x00f\x00f\x00"
+)
+
+
+TATTOO_ZONES: dict[int, str] = {
+    0: "left_arm",
+    1: "right_arm",
+    2: "chest",
+    3: "back",
+    4: "left_leg",
+    5: "right_leg",
+    6: "head_neck",
+}
+
+_TATTOO_ZONE_ALIASES: dict[str, int] = {
+    "left_arm": 0,
+    "l_arm": 0,
+    "larm": 0,
+    "leftarm": 0,
+    "right_arm": 1,
+    "r_arm": 1,
+    "rarm": 1,
+    "rightarm": 1,
+    "chest": 2,
+    "back": 3,
+    "left_leg": 4,
+    "l_leg": 4,
+    "lleg": 4,
+    "leftleg": 4,
+    "right_leg": 5,
+    "r_leg": 5,
+    "rleg": 5,
+    "rightleg": 5,
+    "head_neck": 6,
+    "head": 6,
+    "neck": 6,
+    "headneck": 6,
+}
+
+TATTOO_MIN_ID = 1
+TATTOO_MAX_ID = 1163
+
+
+def resolve_tattoo_zone(zone: int | str) -> int:
+    """Resolve a tattoo zone (0..6 or named alias) to an integer zone ID in [0, 6]."""
+    if isinstance(zone, bool):
+        raise ValueError(f"Invalid tattoo zone {zone!r}: expected 0..6 or zone name")
+    if isinstance(zone, int):
+        if 0 <= zone <= 6:
+            return zone
+        raise ValueError(f"Tattoo zone {zone} out of range (valid: 0..6)")
+
+    token = str(zone).strip()
+    if not token:
+        raise ValueError("Tattoo zone cannot be empty")
+    try:
+        int_val = int(token, 0)
+    except ValueError:
+        int_val = None
+    if int_val is not None:
+        if 0 <= int_val <= 6:
+            return int_val
+        raise ValueError(f"Tattoo zone {int_val} out of range (valid: 0..6)")
+
+    normalized = re.sub(r"[\s\-/]+", "_", token.lower()).strip("_")
+    if normalized in _TATTOO_ZONE_ALIASES:
+        return _TATTOO_ZONE_ALIASES[normalized]
+
+    valid = ", ".join(f"{idx}:{name}" for idx, name in TATTOO_ZONES.items())
+    raise ValueError(f"Unknown tattoo zone {zone!r}. Valid zones: {valid}")
+
+
+def validate_tattoo_id(tattoo_id: int | str) -> int:
+    """Validate that a tattoo ID is an integer within [1, 1163]."""
+    if isinstance(tattoo_id, bool):
+        raise ValueError(f"Invalid tattoo ID {tattoo_id!r}: expected integer")
+    try:
+        int_val = int(tattoo_id, 0) if isinstance(tattoo_id, str) else int(tattoo_id)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid tattoo ID {tattoo_id!r}: expected integer") from exc
+    if int_val < TATTOO_MIN_ID or int_val > TATTOO_MAX_ID:
+        raise ValueError(
+            f"Tattoo ID {int_val} out of range (valid: {TATTOO_MIN_ID}..{TATTOO_MAX_ID})"
+        )
+    return int_val
+
+
+def extract_rdata_tattoos(exe_path: Path) -> list[dict[str, Any]]:
+    """Extract hardcoded UTF-16LE `pcreate/tattattoo_*.iff` paths from NBA2K17.exe(.bak)."""
+    data = Path(exe_path).read_bytes()
+    seen: set[str] = set()
+    items: list[dict[str, Any]] = []
+    for match in _TATTOO_UTF16_RE.finditer(data):
+        raw = match.group(0)
+        # Ensure even length for UTF-16LE
+        if len(raw) % 2 != 0:
+            continue
+        text = raw.decode("utf-16-le", errors="ignore")
+        if text.startswith("pcreate/tattattoo_") and text.endswith(".iff") and text not in seen:
+            seen.add(text)
+            items.append({"id": len(items) + 1, "name": text, "path": text})
+    return items
+
+
 class CatalogResolver:
     """Resolves item names and lists categories from catalog_cache.json or .rdata fallback."""
 
@@ -376,8 +482,24 @@ class CatalogResolver:
         return None
 
     def list_category(self, category: str) -> dict[str, Any]:
-        """List items in a category (`shoes`, `animations`, `accessories`)."""
+        """List items in a category (`shoes`, `animations`, `accessories`, `tattoos`)."""
         cat = category.lower().strip()
+        if cat == "tattoos":
+            tattoo_cache_path = self.cache_path.with_name("tattoo_catalog_cache.json")
+            candidate_paths = (
+                [tattoo_cache_path, self.cache_path]
+                if self.cache_path.name == "catalog_cache.json"
+                else [self.cache_path, tattoo_cache_path]
+            )
+            for candidate in candidate_paths:
+                items = self._load_category_list(candidate, "tattoos")
+                if items is not None:
+                    return {"ok": True, "items": items, "source": "cache"}
+
+            if self.exe_path is not None and self.exe_path.exists():
+                items = extract_rdata_tattoos(self.exe_path)
+                return {"ok": True, "items": items, "source": "rdata"}
+
         cache = self._load_cache()
         if cache is not None and cat in cache and isinstance(cache[cat], list):
             return {"ok": True, "items": cache[cat], "source": "cache"}
@@ -436,12 +558,13 @@ class CatalogResolver:
         if len(partial_matches) == 1:
             return _extract_item_id(partial_matches[0])
         if len(partial_matches) > 1:
-            if cat == "shoes":
+            if cat in ("shoes", "tattoos"):
                 matches = ", ".join(
                     f"[{_extract_item_id(it)}] {it.get('name', '')}"
                     for it in partial_matches[:10]
                 )
-                raise ValueError(f"Ambiguous shoe {name_or_id!r}; matches: {matches}")
+                label = "shoe" if cat == "shoes" else "tattoo"
+                raise ValueError(f"Ambiguous {label} {name_or_id!r}; matches: {matches}")
             return _extract_item_id(partial_matches[0])
 
         raise ValueError(f"Item {name_or_id!r} not found in category {category!r}")
@@ -492,6 +615,92 @@ def resolve_shoe_id(name_or_id: str, cache_path: Path | str) -> int:
 
     resolver = CatalogResolver(cache_path=cache_path)
     return validate_shoe_id(resolver.resolve_id("shoes", token))
+
+
+def list_tattoos(
+    search: str | None = None,
+    cache_path: Path | str = DEFAULT_CACHE_PATH,
+    exe_bak_path: Path | str = DEFAULT_EXE_BAK_PATH,
+) -> list[dict[str, Any]]:
+    """Load tattoos from tattoo_catalog_cache.json, catalog_cache.json, or .rdata fallback."""
+    resolver = CatalogResolver(cache_path=cache_path, exe_path=exe_bak_path)
+    res = resolver.list_category("tattoos")
+    if not res["ok"]:
+        raise ValueError(res["message"])
+
+    needle = (search or "").strip().lower()
+    results: list[dict[str, Any]] = []
+    for item in res["items"]:
+        if not isinstance(item, dict):
+            continue
+        tattoo_id = _extract_item_id(item)
+        name = str(item.get("name", ""))
+        path = str(item.get("path", name))
+        if needle:
+            haystack = f"{tattoo_id} {name} {path}".lower()
+            if needle not in haystack:
+                continue
+        results.append(
+            {
+                "id": tattoo_id,
+                "name": name,
+                "path": path,
+            }
+        )
+    return results
+
+
+def resolve_tattoo_id(
+    id_or_name: int | str,
+    cache_path: Path | str = DEFAULT_CACHE_PATH,
+    exe_bak_path: Path | str = DEFAULT_EXE_BAK_PATH,
+) -> int:
+    """Resolve a tattoo name via cache/.rdata fallback or validate a raw numeric ID in [1, 1163]."""
+    if isinstance(id_or_name, bool):
+        raise ValueError(f"Invalid tattoo ID {id_or_name!r}: expected integer or name")
+    if isinstance(id_or_name, int):
+        return validate_tattoo_id(id_or_name)
+
+    token = str(id_or_name).strip()
+    if not token:
+        raise ValueError("Tattoo ID or name cannot be empty")
+    try:
+        raw_val = int(token, 0)
+    except ValueError:
+        raw_val = None
+    if raw_val is not None:
+        return validate_tattoo_id(raw_val)
+
+    resolver = CatalogResolver(cache_path=cache_path, exe_path=exe_bak_path)
+    return validate_tattoo_id(resolver.resolve_id("tattoos", token))
+
+
+TATTOO_ZONE_LABELS: dict[int, str] = {
+    0: "Left Arm",
+    1: "Right Arm",
+    2: "Chest",
+    3: "Back",
+    4: "Left Leg",
+    5: "Right Leg",
+    6: "Neck",
+}
+
+
+def format_tattoo_display_name(raw_name: str) -> str:
+    """Convert raw tattoo path like `pcreate/tattattoo_dragon_01_color.iff` to `Dragon 01 Color`."""
+    text = str(raw_name or "").strip()
+    if "/" in text:
+        text = text.rsplit("/", 1)[-1]
+    if text.lower().endswith(".iff"):
+        text = text[:-4]
+    for prefix in ("tattattoo_", "tat"):
+        if text.lower().startswith(prefix):
+            text = text[len(prefix):]
+            break
+    parts = [p for p in re.split(r"[_\-\s]+", text) if p]
+    if not parts:
+        return str(raw_name or "")
+    return " ".join(p.capitalize() if not p.isdigit() else p for p in parts)
 
 
 _STATIC_RDATA_TABLES: dict[str, tuple[int, int]] = {

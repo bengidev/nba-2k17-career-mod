@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 from pathlib import Path
 import threading
 from typing import Any
@@ -15,19 +16,26 @@ from mod_cli.catalog import (
     ACCESSORY_SLOT_LABELS,
     ANIMATION_CATEGORIES,
     ANIMATION_SLOT_LABELS,
+    TATTOO_ZONE_LABELS,
+    TATTOO_ZONES,
+    format_tattoo_display_name,
     get_accessory_slot,
     list_accessory_slots,
     list_animation_slots,
     list_presets,
     list_shoes,
+    list_tattoos,
     load_preset,
     load_slot_option_labels,
     resolve_shoe_id,
+    resolve_tattoo_id,
+    resolve_tattoo_zone,
     save_preset,
     validate_accessory_slot_value,
     validate_animation_slot_value,
     validate_preset_name,
     validate_shoe_id,
+    validate_tattoo_id,
 )
 from mod_cli.ipc_client import IPCClient
 from mod_cli.save_backup import backup_saves
@@ -35,6 +43,7 @@ from mod_cli.superstars import get_superstar_pack, list_superstar_packs
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
+DEFAULT_TATTOO_SLOT_COUNT = 100
 MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +58,7 @@ DEFAULT_BACKUP_ROOT = REPO_ROOT / "save_backups"
 UNLOCK_FEATURE_MAP: dict[str, tuple[str, str]] = {
     "accessories": ("bypass_accessory_restrictions", "acc_unlock"),
     "shoes": ("bypass_shoe_restrictions", "shoe_unlock"),
+    "tattoos": ("unlock_tattoos_menu", "tattoo_unlock"),
     "menus": ("unlock_career_menus", "menus_unlock"),
     "animations": ("unlock_animations", "anim_unlock"),
 }
@@ -80,6 +90,19 @@ def _parse_int_strict(value: Any, label: str) -> int:
     raise ValueError(f"Invalid {label} {value!r}: expected integer")
 
 
+def _parse_finite_float(value: Any, label: str) -> float:
+    """Parse a finite float while rejecting booleans and NaN/Inf."""
+    if isinstance(value, bool):
+        raise ValueError(f"Invalid {label} {value!r}: expected finite number")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid {label} {value!r}: expected finite number") from exc
+    if not math.isfinite(parsed):
+        raise ValueError(f"Invalid {label} {value!r}: expected finite number")
+    return parsed
+
+
 def _parse_shoe_id_input(raw_value: Any, cache_path: Path) -> int:
     """Validate numeric shoe_id or resolve shoe name from catalog cache."""
     if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
@@ -96,6 +119,26 @@ def _parse_shoe_id_input(raw_value: Any, cache_path: Path) -> int:
             return validate_shoe_id(resolve_shoe_id(token, cache_path))
         return validate_shoe_id(num)
     raise ValueError(f"Invalid shoe ID {raw_value!r}: expected integer or name")
+
+
+def _parse_tattoo_id_input(raw_value: Any, cache_path: Path, exe_bak_path: Path) -> int:
+    """Validate numeric tattoo_id or resolve tattoo name from catalog/rdata."""
+    if raw_value is None or (isinstance(raw_value, str) and not raw_value.strip()):
+        raise ValueError("Missing required field 'tattoo_id'")
+    if isinstance(raw_value, (bool, float)):
+        raise ValueError(f"Invalid tattoo ID {raw_value!r}: expected integer")
+    if isinstance(raw_value, int):
+        return validate_tattoo_id(raw_value)
+    if isinstance(raw_value, str):
+        token = raw_value.strip()
+        try:
+            num = int(token, 0)
+        except ValueError:
+            return validate_tattoo_id(
+                resolve_tattoo_id(token, cache_path=cache_path, exe_bak_path=exe_bak_path)
+            )
+        return validate_tattoo_id(num)
+    raise ValueError(f"Invalid tattoo ID {raw_value!r}: expected integer or name")
 
 
 def _load_roster_players(client: IPCClient, ipc_dir: Path, refresh: bool = True) -> list[dict[str, Any]]:
@@ -277,6 +320,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             "/api/presets": lambda: self._handle_get_presets(),
             "/api/accessories": lambda: self._handle_get_accessories(query),
             "/api/shoes": lambda: self._handle_get_shoes(query),
+            "/api/tattoos": lambda: self._handle_get_tattoos(query),
             "/api/superstars": lambda: self._handle_get_superstars(),
         }
         handler = routes.get(path)
@@ -301,6 +345,9 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             "/api/accessories/copy": self._handle_post_accessories_copy,
             "/api/shoes/set": self._handle_post_shoes_set,
             "/api/shoes/copy": self._handle_post_shoes_copy,
+            "/api/tattoos/inject": self._handle_post_tattoos_inject,
+            "/api/tattoos/remove": self._handle_post_tattoos_remove,
+            "/api/tattoos/clear": self._handle_post_tattoos_clear,
             "/api/superstars/apply": self._handle_post_superstars_apply,
         }
         handler = routes.get(path)
@@ -500,6 +547,56 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             "catalog_message": catalog_message,
         }
 
+    def _handle_get_tattoos(self, query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+        search = (query.get("search", [""])[0] or "").strip()
+        client = self._client()
+        resp = client.send_command("tattoo_slots")
+        if not resp.get("ok"):
+            err = str(resp.get("error", "tattoo_slots_failed"))
+            return _ipc_error_status(err), {"ok": False, "error": err}
+
+        raw_slots = resp.get("slots", [])
+        enriched_slots: list[dict[str, Any]] = []
+        if isinstance(raw_slots, list):
+            for item in raw_slots:
+                if not isinstance(item, dict):
+                    continue
+                entry = dict(item)
+                zone_id = int(entry.get("zone", -1))
+                entry["zone_name"] = TATTOO_ZONES.get(zone_id, f"zone_{zone_id}")
+                entry["zone_label"] = TATTOO_ZONE_LABELS.get(zone_id, entry["zone_name"])
+                enriched_slots.append(entry)
+
+        cache_path = self.server.ipc_dir / "catalog_cache.json"
+        catalog_available = True
+        catalog_message = ""
+        try:
+            catalog = list_tattoos(
+                search=search,
+                cache_path=cache_path,
+                exe_bak_path=self.server.exe_bak_path,
+            )
+            for item in catalog:
+                item["display_name"] = format_tattoo_display_name(str(item.get("name", "")))
+        except (ValueError, json.JSONDecodeError) as exc:
+            catalog = []
+            catalog_available = False
+            catalog_message = str(exc)
+
+        return 200, {
+            "ok": True,
+            "count": int(resp.get("count", len(enriched_slots))),
+            "max_slots": int(resp.get("max_slots", DEFAULT_TATTOO_SLOT_COUNT)),
+            "slots": enriched_slots,
+            "zones": [
+                {"id": zid, "name": zname, "label": TATTOO_ZONE_LABELS.get(zid, zname)}
+                for zid, zname in TATTOO_ZONES.items()
+            ],
+            "catalog": catalog,
+            "catalog_available": catalog_available,
+            "catalog_message": catalog_message,
+        }
+
     # --- POST handlers ---
 
     def _handle_post_catalog_refresh(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -508,6 +605,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
         commands = (
             ("catalog_refresh", "animations"),
             ("shoe_catalog_refresh", "shoes"),
+            ("tattoo_catalog_refresh", "tattoos"),
         )
         results: dict[str, Any] = {}
         failures: list[str] = []
@@ -741,6 +839,76 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             "copied": int(resp.get("copied", 0)),
         }
 
+    def _handle_post_tattoos_inject(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if "zone" not in body or body["zone"] is None or body["zone"] == "":
+            raise ValueError("Missing required field 'zone'")
+        zone = resolve_tattoo_zone(body["zone"])
+
+        raw_tid = body.get("tattoo_id", body.get("id"))
+        tattoo_id = _parse_tattoo_id_input(
+            raw_tid,
+            cache_path=self.server.ipc_dir / "catalog_cache.json",
+            exe_bak_path=self.server.exe_bak_path,
+        )
+
+        payload: dict[str, Any] = {"zone": zone, "tattoo_id": tattoo_id}
+
+        if "slot" in body and body["slot"] is not None and body["slot"] != "":
+            slot_idx = _parse_int_strict(body["slot"], "slot")
+            if slot_idx < 0 or slot_idx >= DEFAULT_TATTOO_SLOT_COUNT:
+                raise ValueError(
+                    f"Tattoo slot {slot_idx} out of range (valid: 0..{DEFAULT_TATTOO_SLOT_COUNT - 1})"
+                )
+            payload["slot"] = slot_idx
+
+        for field_name in ("x", "y", "scale", "rotation"):
+            if field_name in body and body[field_name] is not None and body[field_name] != "":
+                payload[field_name] = _parse_finite_float(body[field_name], field_name)
+
+        client = self._client()
+        resp = client.send_command("tattoo_inject", payload)
+        if not resp.get("ok"):
+            err = str(resp.get("error", "tattoo_inject_failed"))
+            return _ipc_error_status(err), {"ok": False, "error": err}
+
+        return 200, {
+            "ok": True,
+            "slot": resp.get("slot", payload.get("slot")),
+            "zone": resp.get("zone", zone),
+            "tattoo_id": resp.get("tattoo_id", tattoo_id),
+            "count": resp.get("count"),
+        }
+
+    def _handle_post_tattoos_remove(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if "slot" not in body or body["slot"] is None or body["slot"] == "":
+            raise ValueError("Missing required field 'slot'")
+        slot_idx = _parse_int_strict(body["slot"], "slot")
+        if slot_idx < 0 or slot_idx >= DEFAULT_TATTOO_SLOT_COUNT:
+            raise ValueError(
+                f"Tattoo slot {slot_idx} out of range (valid: 0..{DEFAULT_TATTOO_SLOT_COUNT - 1})"
+            )
+
+        client = self._client()
+        resp = client.send_command("tattoo_remove", {"slot": slot_idx})
+        if not resp.get("ok"):
+            err = str(resp.get("error", "tattoo_remove_failed"))
+            return _ipc_error_status(err), {"ok": False, "error": err}
+
+        return 200, {
+            "ok": True,
+            "removed_slot": resp.get("removed_slot", slot_idx),
+            "count": resp.get("count", 0),
+        }
+
+    def _handle_post_tattoos_clear(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        del body
+        client = self._client()
+        resp = client.send_command("tattoo_clear")
+        if not resp.get("ok"):
+            err = str(resp.get("error", "tattoo_clear_failed"))
+            return _ipc_error_status(err), {"ok": False, "error": err}
+        return 200, {"ok": True, "cleared": resp.get("cleared", 0)}
+
     def _handle_get_superstars(self) -> tuple[int, dict[str, Any]]:
         return 200, {"ok": True, "packs": list_superstar_packs()}
 
@@ -753,22 +921,25 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
         include_animations = body.get("include_animations", True)
         include_accessories = body.get("include_accessories", True)
         include_shoes = body.get("include_shoes", True)
+        include_tattoos = body.get("include_tattoos", False)
         for flag_name, flag_val in (
             ("include_animations", include_animations),
             ("include_accessories", include_accessories),
             ("include_shoes", include_shoes),
+            ("include_tattoos", include_tattoos),
         ):
             if not isinstance(flag_val, bool):
                 raise ValueError(f"Invalid {flag_name!r}: expected boolean")
-        if not (include_animations or include_accessories or include_shoes):
+        if not (include_animations or include_accessories or include_shoes or include_tattoos):
             raise ValueError(
-                "At least one of include_animations, include_accessories, include_shoes must be true"
+                "At least one of include_animations, include_accessories, include_shoes, include_tattoos must be true"
             )
 
         client = self._client()
         n_anim = 0
         n_acc = 0
         n_shoe = 0
+        n_tat = 0
 
         if include_animations:
             for slot, val in pack["animations"].items():
@@ -795,6 +966,27 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
                     return _ipc_error_status(err), {"ok": False, "error": f"shoe_{side}: {err}"}
                 n_shoe += 1
 
+        pack_tattoos = pack.get("tattoos", ())
+        if include_tattoos and pack_tattoos:
+            resp = client.send_command("tattoo_clear")
+            if not resp.get("ok"):
+                err = str(resp.get("error", "tattoo_clear_failed"))
+                return _ipc_error_status(err), {"ok": False, "error": f"tattoo_clear: {err}"}
+            for tat in pack_tattoos:
+                payload = {
+                    "zone": resolve_tattoo_zone(tat["zone"]),
+                    "tattoo_id": int(tat["tattoo_id"]),
+                    "x": float(tat["x"]),
+                    "y": float(tat["y"]),
+                    "scale": float(tat["scale"]),
+                    "rotation": float(tat["rotation"]),
+                }
+                resp = client.send_command("tattoo_inject", payload)
+                if not resp.get("ok"):
+                    err = str(resp.get("error", "tattoo_inject_failed"))
+                    return _ipc_error_status(err), {"ok": False, "error": f"tattoo_inject: {err}"}
+                n_tat += 1
+
         return 200, {
             "ok": True,
             "id": pack["id"],
@@ -802,6 +994,7 @@ class WebUIRequestHandler(BaseHTTPRequestHandler):
             "applied_animations": n_anim,
             "applied_accessories": n_acc,
             "applied_shoes": n_shoe,
+            "applied_tattoos": n_tat,
             "shoe_name": pack["shoe"]["name"],
         }
 
@@ -1230,6 +1423,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   <button data-tab="animations">Animations &amp; Presets</button>
   <button data-tab="accessories">Accessories &amp; Colors</button>
   <button data-tab="shoes">Shoes</button>
+  <button data-tab="tattoos">Tattoos</button>
 </nav>
 
 <main>
@@ -1273,6 +1467,13 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         </div>
         <div class="toggle-row">
           <div>
+            <div class="toggle-title">Tattoos Menu Unlock</div>
+            <div class="toggle-desc">Unlock offline tattoos menu &amp; inventory (`unlock_tattoos_menu`)</div>
+          </div>
+          <label class="switch"><input type="checkbox" data-unlock="tattoos" /><span class="slider"></span></label>
+        </div>
+        <div class="toggle-row">
+          <div>
             <div class="toggle-title">MyCAREER Menus Unlock</div>
             <div class="toggle-desc">Unlock offline MyPLAYER appearance/store nav menus (`unlock_career_menus`)</div>
           </div>
@@ -1289,7 +1490,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
       <div class="card">
         <h2>Catalogs &amp; Save Backups</h2>
-        <p class="muted">Dump live RAM animation and shoe catalogs into <code>mod_ipc</code>, or create a timestamped snapshot of your CODEX 385760 saves.</p>
+        <p class="muted">Dump live RAM animation, shoe, and tattoo catalogs into <code>mod_ipc</code>, or create a timestamped snapshot of your CODEX 385760 saves.</p>
         <div class="row" style="margin-top: 12px;">
           <button class="btn primary" id="btn-catalog-refresh">Refresh RAM Catalogs</button>
           <button class="btn secondary" id="btn-backup-saves">Backup Saves</button>
@@ -1305,9 +1506,13 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <div class="between">
         <div>
           <h2>NBA Superstar Preset Packs (1-Click Build)</h2>
-          <div class="muted">Apply full animations (70 slots), signature gear/colors, and flagship shoes in one click. Remember to save MyCAREER in-game afterward.</div>
+          <div class="muted">Apply full animations (70 slots), signature gear/colors, flagship shoes, and optional tattoos in one click. Remember to save MyCAREER in-game afterward.</div>
         </div>
         <div class="row" style="gap: 14px;">
+          <label class="row" style="font-size: 12px; color: var(--muted); cursor: pointer;">
+            <input id="superstar-include-tattoos" type="checkbox" />
+            Apply signature tattoos (when pack includes tattoos)
+          </label>
           <input id="superstar-search" type="text" placeholder="Filter superstar, role, or shoe..." style="min-width: 240px;" />
         </div>
       </div>
@@ -1442,6 +1647,66 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
   </section>
+
+  <!-- TAB 5: TATTOOS -->
+  <section id="tab-tattoos" class="tab-panel">
+    <div class="grid-2">
+      <div class="card">
+        <div class="between" style="margin-bottom: 10px;">
+          <h3>Placed Tattoos <span id="tattoo-slot-count" class="muted">0/100</span></h3>
+          <div class="row">
+            <button class="btn sm" id="btn-tattoo-reload">Reload</button>
+            <button class="btn danger sm" id="btn-tattoo-clear">Clear All</button>
+          </div>
+        </div>
+        <div class="table-wrap" style="max-height: 360px;">
+          <table>
+            <thead><tr><th>Slot</th><th>ID</th><th>Zone</th><th>Pos / Scale / Rot</th><th>Action</th></tr></thead>
+            <tbody id="tattoo-slots-tbody"><tr><td colspan="5" class="muted">Click Reload when MyPLAYER is loaded.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Inject Tattoo</h3>
+        <div class="row" style="margin-bottom: 10px;">
+          <label class="muted">Tattoo ID <input id="tat-id" type="number" min="1" max="1163" placeholder="1..1163" /></label>
+          <label class="muted">Zone
+            <select id="tat-zone">
+              <option value="0">Left Arm</option>
+              <option value="1">Right Arm</option>
+              <option value="2">Chest</option>
+              <option value="3">Back</option>
+              <option value="6">Neck</option>
+              <option value="4">Left Leg</option>
+              <option value="5">Right Leg</option>
+            </select>
+          </label>
+          <label class="muted">Slot (opt) <input id="tat-slot" type="number" min="0" max="99" placeholder="Auto" /></label>
+        </div>
+        <div class="row" style="margin-bottom: 12px;">
+          <label class="muted">X <input id="tat-x" type="number" step="0.05" placeholder="Auto" /></label>
+          <label class="muted">Y <input id="tat-y" type="number" step="0.05" placeholder="Auto" /></label>
+          <label class="muted">Scale <input id="tat-scale" type="number" step="0.05" placeholder="Auto" /></label>
+          <label class="muted">Rotation <input id="tat-rotation" type="number" step="1" placeholder="0" /></label>
+        </div>
+        <button class="btn primary" id="btn-tattoo-inject">Inject Tattoo</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="between" style="margin-bottom: 10px;">
+        <h3>Tattoo Catalog Picker <span id="tattoo-catalog-count" class="muted"></span></h3>
+        <input id="tattoo-search" type="text" placeholder="Search 1,163 tattoos (e.g. dragon, sleeve, skull)..." style="min-width:280px;" />
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Name / IFF</th><th>Action</th></tr></thead>
+          <tbody id="tattoo-catalog-tbody"><tr><td colspan="3" class="muted">Loading catalog...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 </main>
 
 <div id="toast-area"></div>
@@ -1452,6 +1717,7 @@ const state = {
   animations: [],
   accessories: [],
   shoes: [],
+  tattooCatalog: [],
   roster: [],
   superstars: [],
 };
@@ -1502,6 +1768,7 @@ async function loadStatus() {
     const map = {
       accessories: 'bypass_accessory_restrictions',
       shoes: 'bypass_shoe_restrictions',
+      tattoos: 'unlock_tattoos_menu',
       menus: 'unlock_career_menus',
       animations: 'unlock_animations',
     };
@@ -1525,6 +1792,7 @@ document.querySelectorAll('#main-tabs button').forEach(btn => {
     if (btn.dataset.tab === 'animations') { loadAnimations(); loadPresets(); }
     if (btn.dataset.tab === 'accessories') loadAccessories();
     if (btn.dataset.tab === 'shoes') loadShoes();
+    if (btn.dataset.tab === 'tattoos') loadTattoos();
   });
 });
 
@@ -1548,7 +1816,7 @@ document.getElementById('btn-catalog-refresh').addEventListener('click', async (
   try {
     await api('/api/catalog/refresh', 'POST', {});
     document.getElementById('utility-result').textContent = 'RAM catalogs refreshed.';
-    toast('Refreshed animation and shoe catalogs', 'ok');
+    toast('Refreshed animation, shoe, and tattoo catalogs', 'ok');
   } catch (err) {
     document.getElementById('utility-result').textContent = 'Error: ' + err.message;
     toast('Catalog refresh failed: ' + err.message, 'err');
@@ -1885,6 +2153,84 @@ document.getElementById('btn-shoe-copy').addEventListener('click', async () => {
   }
 });
 
+async function loadTattoos() {
+  try {
+    const q = encodeURIComponent(document.getElementById('tattoo-search').value.trim());
+    const data = await api('/api/tattoos?search=' + q);
+    document.getElementById('tattoo-slot-count').textContent = `${data.count}/${data.max_slots}`;
+    const slots = data.slots || [];
+    document.getElementById('tattoo-slots-tbody').innerHTML = slots.length ? slots.map(s => `
+      <tr>
+        <td class="mono">${esc(s.slot)}</td>
+        <td class="mono">${esc(s.tattoo_id)}</td>
+        <td>${esc(s.zone_label || s.zone_name)} (${esc(s.zone)})</td>
+        <td class="mono muted">(${s.x}, ${s.y}) s=${s.scale_x} r=${s.rotation}</td>
+        <td><button class="btn danger sm" onclick="removeTattoo(${Number(s.slot)})">Remove</button></td>
+      </tr>
+    `).join('') : '<tr><td colspan="5" class="muted">No tattoos equipped.</td></tr>';
+
+    state.tattooCatalog = data.catalog || [];
+    document.getElementById('tattoo-catalog-count').textContent = `(${state.tattooCatalog.length})`;
+    const catRows = state.tattooCatalog.slice(0, 200);
+    document.getElementById('tattoo-catalog-tbody').innerHTML = catRows.length ? catRows.map(t => `
+      <tr>
+        <td class="mono">${esc(t.id)}</td>
+        <td><div>${esc(t.display_name || t.name)}</div><div class="slot-key">${esc(t.name)}</div></td>
+        <td><button class="btn sm" onclick="selectTattoo(${Number(t.id)})">Select</button></td>
+      </tr>
+    `).join('') : `<tr><td colspan="3" class="muted">${esc(data.catalog_message || 'No matching tattoos.')}</td></tr>`;
+  } catch (err) {
+    document.getElementById('tattoo-slots-tbody').innerHTML = `<tr><td colspan="5" class="muted">${esc(err.message)}</td></tr>`;
+  }
+}
+
+function selectTattoo(id) {
+  document.getElementById('tat-id').value = String(id);
+}
+
+async function removeTattoo(slot) {
+  try {
+    await api('/api/tattoos/remove', 'POST', { slot });
+    toast('Removed tattoo slot ' + slot, 'ok');
+    loadTattoos();
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+}
+
+document.getElementById('btn-tattoo-inject').addEventListener('click', async () => {
+  try {
+    const body = {
+      tattoo_id: document.getElementById('tat-id').value.trim(),
+      zone: document.getElementById('tat-zone').value,
+    };
+    const slotVal = document.getElementById('tat-slot').value.trim();
+    if (slotVal !== '') body.slot = Number(slotVal);
+    for (const [elId, key] of [['tat-x','x'], ['tat-y','y'], ['tat-scale','scale'], ['tat-rotation','rotation']]) {
+      const v = document.getElementById(elId).value.trim();
+      if (v !== '') body[key] = Number(v);
+    }
+    const res = await api('/api/tattoos/inject', 'POST', body);
+    toast('Injected tattoo #' + res.tattoo_id + ' into slot ' + res.slot, 'ok');
+    loadTattoos();
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+});
+
+document.getElementById('btn-tattoo-clear').addEventListener('click', async () => {
+  try {
+    const res = await api('/api/tattoos/clear', 'POST', {});
+    toast('Cleared ' + res.cleared + ' tattoo slot(s)', 'ok');
+    loadTattoos();
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+});
+
+document.getElementById('tattoo-search').addEventListener('input', loadTattoos);
+document.getElementById('btn-tattoo-reload').addEventListener('click', loadTattoos);
+
 loadStatus();
 setInterval(loadStatus, 5000);
 
@@ -1939,17 +2285,20 @@ document.getElementById('superstar-grid')?.addEventListener('click', async (ev) 
   buttons.forEach(b => { b.disabled = true; });
   btn.textContent = 'Applying...';
   try {
+    const includeTattoos = Boolean(document.getElementById('superstar-include-tattoos')?.checked);
     const body = mode === 'anim'
-      ? { id: packId, include_animations: true, include_accessories: false, include_shoes: false }
-      : { id: packId, include_animations: true, include_accessories: true, include_shoes: true };
+      ? { id: packId, include_animations: true, include_accessories: false, include_shoes: false, include_tattoos: false }
+      : { id: packId, include_animations: true, include_accessories: true, include_shoes: true, include_tattoos: includeTattoos };
     const res = await api('/api/superstars/apply', 'POST', body);
     const parts = [`${res.applied_animations} anims`];
     if (res.applied_accessories) parts.push(`${res.applied_accessories} gear`);
     if (res.applied_shoes) parts.push(`${res.shoe_name}`);
+    if (res.applied_tattoos) parts.push(`${res.applied_tattoos} tattoos`);
     toast(`Applied ${res.name} (${parts.join(', ')})`, 'ok');
     if (state.animations.length) loadAnimations();
     if (state.accessories.length) loadAccessories();
     if (state.shoes.length) loadShoes();
+    if (state.tattooCatalog.length || body.include_tattoos) loadTattoos();
   } catch (err) {
     toast('Apply failed: ' + err.message, 'err');
   } finally {

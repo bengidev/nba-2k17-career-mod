@@ -4,13 +4,15 @@
 #include <stdbool.h>
 #include <windows.h>
 
+#define MAIN_ACTION_REFRESH_TATTOOS  (1L << 0)
 #define MAIN_ACTION_REFRESH_GEAR     (1L << 1)
 #define MAIN_ACTION_REFRESH_ANIMS    (1L << 2)
-#define MAIN_ACTION_SYNC_ALL_LIVE    (MAIN_ACTION_REFRESH_GEAR | MAIN_ACTION_REFRESH_ANIMS)
+#define MAIN_ACTION_SYNC_ALL_LIVE    (MAIN_ACTION_REFRESH_TATTOOS | MAIN_ACTION_REFRESH_GEAR | MAIN_ACTION_REFRESH_ANIMS)
 
 typedef struct {
     bool bypass_accessory_restrictions;
     bool bypass_shoe_restrictions;
+    bool unlock_tattoos_menu;
     bool unlock_career_menus;
     bool unlock_animations;
 } ModConfig;
@@ -52,7 +54,7 @@ void mod_ipc_write_status(bool active, const ModConfig *cfg);
 void mod_ipc_poll_once(void);
 
 /*
- * Dump animation and shoe catalogs to `<game_dir>\mod_ipc\`.
+ * Dump animation, shoe, and tattoo catalogs to `<game_dir>\mod_ipc\`.
  */
 void mod_ipc_dump_all_catalogs(void);
 

@@ -3,6 +3,7 @@
 #include "mem_patch.h"
 #include "mod_animations.h"
 #include "mod_ipc.h"
+#include "mod_tattoos.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -53,6 +54,14 @@ static const uint8_t kNavMenuOfflineGatePatched[5] = { 0xe9, 0x2f, 0x03, 0x00, 0
  * and shorts; NOPping jne 0x140ab5c61 (75 09 -> 90 90) keeps DepthBias at 0.0f.
  */
 #define VA_SKIN_DEPTH_BIAS_JNE           0x140ab5c56ULL
+/*
+ * SaveAndUploadUserTexture (0x1407981f0) already saves the baked texture locally
+ * (0x14058eb00) and applies it to the live player (0x140a48030) before calling
+ * UploadSmallUserGeneratedTexture (0x140798490) at 0x140798301, which shows
+ * "Uploading / (B) to Cancel" (0x81843573) offline. Always return 1 (success)
+ * here so Edit MyPLAYER / Preferences saves never open the online upload modal.
+ */
+#define VA_MYPLAYER_SAVE_TEX_UPLOAD_CALL 0x140798301ULL
 #define VA_ENTER_MYCOURT_CALL_5818B0   0x140bc625aULL
 #define VA_CREATE_MODE_PLAYER          0x1407054b0ULL
 #define VA_APPLY_MODE_CLOTHES_SHOES    0x140712080ULL
@@ -83,6 +92,8 @@ static const uint8_t kHideAccNoUniformOrig[2]         = { 0x75, 0x78 };
 static const uint8_t kHideAccNoUniformPatched[2]      = { 0xeb, 0x78 };
 static const uint8_t kSkinDepthBiasOrig[2]            = { 0x75, 0x09 };
 static const uint8_t kSkinDepthBiasPatched[2]         = { 0x90, 0x90 };
+static const uint8_t kMyPlayerSaveTexUploadOrig[5]    = { 0xe8, 0x8a, 0x01, 0x00, 0x00 };
+static const uint8_t kMyPlayerSaveTexUploadPatched[5] = { 0xb8, 0x01, 0x00, 0x00, 0x00 };
 static const uint8_t kEnterMyCourtCallOrig[5]         = { 0xe8, 0x51, 0xb6, 0x9b, 0xff };
 static const uint8_t kCreateModePlayerPrologue[7]     = { 0x48, 0x89, 0x4c, 0x24, 0x08, 0x53, 0x57 };
 static const uint8_t kApplyModeClothesPrologue[8]     = { 0x40, 0x53, 0x41, 0x57, 0x48, 0x83, 0xec, 0x38 };
@@ -170,6 +181,14 @@ void acc_shoes_apply_startup_patches(bool unlock_acc, bool unlock_shoes) {
     g_shoe_unlocked = unlock_shoes;
     (void)sync_validate_clothes_patch();
     (void)sync_acc_mycourt_patches();
+}
+
+void acc_shoes_apply_offline_save_patch(void) {
+    (void)mem_patch_apply(game_va(VA_MYPLAYER_SAVE_TEX_UPLOAD_CALL),
+                          kMyPlayerSaveTexUploadOrig,
+                          kMyPlayerSaveTexUploadPatched,
+                          sizeof(kMyPlayerSaveTexUploadOrig),
+                          "MyPlayerSaveTexUpload");
 }
 
 bool acc_set_unlock(bool enable) {
@@ -1002,6 +1021,8 @@ static bool is_myplayer_source(const void *src_player, const void *ud_player, co
 }
 
 static void *hook_create_mode_player(void *src_player, int mode, void *arg3) {
+    tattoo_ensure_live_render_targets();
+
     void *dst = g_orig_create_mode_player ? g_orig_create_mode_player(src_player, mode, arg3) : NULL;
     if (!dst) {
         return NULL;
@@ -1023,6 +1044,8 @@ static void *hook_create_mode_player(void *src_player, int mode, void *arg3) {
 }
 
 static void hook_apply_mode_clothes_shoes(void *src_player, void *dst_player, int mode) {
+    tattoo_ensure_live_render_targets();
+
     if (g_orig_apply_mode_clothes_shoes) {
         g_orig_apply_mode_clothes_shoes(src_player, dst_player, mode);
     }
@@ -1066,6 +1089,7 @@ static void hook_apply_mode_clothes_shoes(void *src_player, void *dst_player, in
 }
 
 static void __cdecl hook_enter_mycourt_appearance(void *player, int flag) {
+    tattoo_ensure_live_render_targets();
     void *ud_player = game_api_get_myplayer_userdata();
     game_api_ensure_userdata_ext_ptrs(ud_player);
     if (ud_player) {
@@ -1076,6 +1100,7 @@ static void __cdecl hook_enter_mycourt_appearance(void *player, int flag) {
         }
     }
     anim_sync_userdata_to_player(player);
+    tattoo_sync_on_mycourt_entry();
 
     typedef void (*UpdatePlayerGeomFn)(void *player, int flag);
     UpdatePlayerGeomFn orig_fn = (UpdatePlayerGeomFn)(void *)game_va(VA_UPDATE_PLAYER_GEOM);

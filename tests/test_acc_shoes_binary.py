@@ -187,6 +187,7 @@ class TestAccShoesBinary(unittest.TestCase):
             ("VA_ENTER_MYCOURT_CALL_5818B0", 0x140BC625A, "kEnterMyCourtCallOrig", "e8 51 b6 9b ff"),
             ("VA_CREATE_MODE_PLAYER", 0x1407054B0, "kCreateModePlayerPrologue", "48 89 4c 24 08 53 57"),
             ("VA_APPLY_MODE_CLOTHES_SHOES", 0x140712080, "kApplyModeClothesPrologue", "40 53 41 57 48 83 ec 38"),
+            ("VA_LOAD_NBA_UNIFORM", 0x140A2E8C0, "kLoadNbaUniformPrologue", "40 55 57 41 55 41 56"),
         )
         secs = _parse_pe_sections(EXE_BAK)
         with EXE_BAK.open("rb") as f:
@@ -217,6 +218,16 @@ class TestAccShoesBinary(unittest.TestCase):
                     )
 
         self.assertIn("0x8fffffffu", src.lower(), "Must mask +0x2e8 outfit mode bits when +0xb8 is NULL")
+
+        m_state = re.search(r"#define\s+VA_MYCOURT_STATE_PTR\s+0x([0-9a-fA-F]+)ULL", src)
+        self.assertIsNotNone(m_state, "Missing VA_MYCOURT_STATE_PTR")
+        self.assertEqual(int(m_state.group(1), 16), 0x149516220)
+        with EXE_BAK.open("rb") as f:
+            f.seek(_va_to_off(secs, 0x140BC8360))
+            insn = f.read(7)
+            self.assertEqual(insn[:3], b"\x48\x8b\x05")
+            disp = struct.unpack_from("<i", insn, 3)[0]
+            self.assertEqual(0x140BC8360 + 7 + disp, 0x149516220)
 
         game_api_src = (ROOT / "mod_src" / "game_api.c").read_text(encoding="utf-8")
         self.assertIn("0x146a06008ULL", game_api_src)

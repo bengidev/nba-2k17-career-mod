@@ -152,6 +152,8 @@ class TestTattoosBinary(unittest.TestCase):
         src = TATTOOS_C.read_text(encoding="utf-8")
         patch_specs = (
             ("VA_BAKE_TATTOO_ONLINE_CALL", 0x140798301, "kBakeTattooOnlineOrig", "e8 8a 01 00 00"),
+            ("VA_EDIT_MP_UNLOAD_PLAYERCREATE", 0x140D0FC93, "kEditMpUnloadPlayercreateOrig", "e8 d8 c3 a0 ff"),
+            ("VA_EDIT_MP_LOAD_PLAYERCREATE_CALL", 0x140D2E1FB, "kEditMpLoadPlayercreateCallOrig", "e8 e0 54 9e ff"),
             ("VA_EDIT_MP_TATTOO_INIT", 0x140D2E0E0, "kEditMpTattooInitPrologue", "48 89 5c 24 08"),
             ("VA_EDIT_MP_TATTOO_CLOSE", 0x140D0FC50, "kEditMpTattooClosePrologue", "40 56 48 81 ec 90 00 00 00"),
         )
@@ -190,6 +192,8 @@ class TestTattoosBinary(unittest.TestCase):
                 "VA_LOAD_RESOURCE_ARCHIVE": (0x1407136E0, "48 89 5c 24 08 48 89 6c 24 10"),
                 "VA_UNLOAD_RESOURCE_ARCHIVE": (0x14071C070, "48 89 5c 24 18 89 54 24 10 57"),
                 "VA_FIND_ARCHIVE_BY_HASH": (0x14130BEE0, "48 8b 41 08 45 33 c0 48 83 c1"),
+                "VA_FLUSH_TATTOO_COMPOSITOR_CACHE": (0x140A3E240, "48 8d 0d d1 b0 90 01 e9 64 39 02 00"),
+                "VA_FLUSH_RENDER_UPDATES": (0x140BD2440, "48 83 ec 28 83 3d 55 40 7e 01 00"),
             }
             for fn_name, (expected_va, prefix_hex) in fn_prologues.items():
                 m_va = re.search(rf"#define\s+{fn_name}\s+0x([0-9a-fA-F]+)ULL", src)
@@ -231,11 +235,15 @@ class TestTattoosBinary(unittest.TestCase):
             self.assertEqual(f.read(len(expected_wstr)), expected_wstr)
 
         # Must never invoke GameModePictureTaker_TakePictures (0x1409a8a50) from PeekMessageA/hooks,
-        # and must gate live RTs on MyPLAYER + playercreate.iff loaded.
+        # must gate live RTs on MyPLAYER + playercreate.iff loaded, and must keep playercreate.iff
+        # resident when entering Edit MyPLAYER rather than unloading it in hook_edit_mp_tattoo_init.
         self.assertNotIn("VA_REBUILD_TATTOO_TEXTURE", src)
         self.assertNotIn("RebuildTattooTextureFn", src)
         self.assertIn("if (!game_api_get_myplayer())", src)
         self.assertIn("if (!tattoo_ensure_playercreate_archive(", src)
+        m_init = re.search(r"static void hook_edit_mp_tattoo_init\(void \*self\)\s*\{([^}]+)\}", src)
+        self.assertIsNotNone(m_init)
+        self.assertNotIn("tattoo_release_own_playercreate_archive", m_init.group(1))
 
 
 if __name__ == "__main__":
